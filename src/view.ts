@@ -64,8 +64,11 @@ export class View {
   }
 
   private buildLevel() {
-    const addFloor = (poly: Pt[], color: number, y: number) => {
-      const g = new THREE.ShapeGeometry(this.flatShape(poly));
+    const holes = (this.level.holes ?? []).filter(h => h.length >= 3);
+    const addFloor = (poly: Pt[], color: number, y: number, cut: Pt[][] = []) => {
+      const shape = this.flatShape(poly);
+      for (const h of cut) shape.holes.push(this.flatShape(h));
+      const g = new THREE.ShapeGeometry(shape);
       g.rotateX(-Math.PI / 2);
       const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
         color, roughness: 0.9, side: THREE.DoubleSide,
@@ -74,11 +77,20 @@ export class View {
       m.receiveShadow = true;
       this.scene.add(m);
     };
-    addFloor(this.level.outline, FLOOR_COLOR.wood, 0);
+    addFloor(this.level.outline, FLOOR_COLOR.wood, 0, holes);
     for (const z of this.level.zones ?? []) addFloor(z.poly, FLOOR_COLOR[z.kind], 0.004);
 
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xf3efe8, roughness: 0.8 });
     const topMat = new THREE.MeshStandardMaterial({ color: 0xd9d2c5, roughness: 0.8 });
+    // Holes are solid blocks: cap them at wall height.
+    for (const h of holes) {
+      const g = new THREE.ShapeGeometry(this.flatShape(h));
+      g.rotateX(-Math.PI / 2);
+      const m = new THREE.Mesh(g, topMat);
+      m.position.y = WALL_H;
+      m.receiveShadow = true;
+      this.scene.add(m);
+    }
     for (const quad of this.level.walls) {
       const g = new THREE.ExtrudeGeometry(this.flatShape(quad), { depth: WALL_H, bevelEnabled: false });
       g.rotateX(-Math.PI / 2);

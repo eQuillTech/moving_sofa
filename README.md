@@ -15,6 +15,6 @@ Controls: drag the sofa to pull it; rotate with the ⟲/⟳ buttons, Q/E or arro
 the mouse wheel, or a two-finger twist. R resets, Z toggles zoom.
 
 Levels are JSON files in `levels/` (floor outline, sofa start, goal), registered in `src/levels.ts`.
-Walls are generated outward from the outline. Design them at `/editor.html` (Outline / Sofa / Goal modes, Play ▶ to test).
+Walls are generated outward from the outline. Optional `holes` (solid obstacles inside the outline) allow looped hallways. Design them at `/editor.html` (Outline / Sofa / Goal modes, Play ▶ to test).
 
 Physics (`src/physics.ts`) has no DOM dependency.

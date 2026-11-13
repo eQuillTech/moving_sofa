@@ -11,6 +11,9 @@ export interface LevelDef {
   sofa: { length: number; depth: number; x: number; y: number; angle: number };
   /** Walkable region, a simple polygon. Any winding order. */
   outline: Pt[];
+  /** Solid obstacles inside the outline (closed rooms, stairwells...), each a simple polygon.
+   *  Hallways that loop around a hole make loop paths. */
+  holes?: Pt[][];
   /** Optional floor coloring (drawn over the default wood floor). */
   zones?: { kind: FloorKind; poly: Pt[] }[];
   goal: Rect;
@@ -35,9 +38,9 @@ export function signedArea(p: Pt[]): number {
 }
 
 /** Wall quads [P_i, P_i+1, outer_i+1, outer_i] around the outline, mitered at corners. */
-export function wallQuads(outline: Pt[], t = WALL_THICKNESS): Pt[][] {
+export function wallQuads(outline: Pt[], t = WALL_THICKNESS, side: 1 | -1 = 1): Pt[][] {
   const n = outline.length;
-  const sign = Math.sign(signedArea(outline)) || 1;
+  const sign = (Math.sign(signedArea(outline)) || 1) * side;
   // Outward unit normal of each edge (in x-right, y-down coordinates).
   const normals = outline.map((p, i) => {
     const q = outline[(i + 1) % n];
@@ -61,24 +64,46 @@ function segmentsCross(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
   return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
 }
 
-/** Human-readable problems with an outline (empty if it looks fine). */
-export function validateOutline(outline: Pt[]): string[] {
+/** Human-readable problems with the outline and holes (empty if it looks fine). */
+export function validateOutline(outline: Pt[], holes: Pt[][] = []): string[] {
   const issues: string[] = [];
-  const n = outline.length;
-  if (n < 3) return ['Outline needs at least 3 points.'];
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 2; j < n; j++) {
-      if (i === 0 && j === n - 1) continue;
-      if (segmentsCross(outline[i], outline[(i + 1) % n], outline[j], outline[(j + 1) % n]))
-        issues.push(`Edges ${i} and ${j} cross.`);
+  const polys = [outline, ...holes];
+  const name = (k: number) => (k === 0 ? 'Outline' : `Hole ${k}`);
+  polys.forEach((p, k) => { if (p.length < 3) issues.push(`${name(k)} needs at least 3 points.`); });
+  if (issues.length) return issues;
+  const segs: { k: number; i: number; a: Pt; b: Pt }[] = [];
+  polys.forEach((p, k) => p.forEach((a, i) => segs.push({ k, i, a, b: p[(i + 1) % p.length] })));
+  for (let x = 0; x < segs.length; x++) {
+    for (let y = x + 1; y < segs.length; y++) {
+      const s1 = segs[x], s2 = segs[y];
+      if (s1.k === s2.k) {
+        const n = polys[s1.k].length;
+        if (s2.i === s1.i + 1 || (s1.i === 0 && s2.i === n - 1)) continue; // adjacent
+      }
+      if (segmentsCross(s1.a, s1.b, s2.a, s2.b))
+        issues.push(s1.k === s2.k ? `${name(s1.k)}: edges ${s1.i} and ${s2.i} cross.` : `${name(s1.k)} and ${name(s2.k)} cross.`);
     }
   }
+  holes.forEach((h, k) => { if (!pointInPoly(h[0], outline)) issues.push(`Hole ${k + 1} is outside the outline.`); });
   return issues;
 }
 
+export function pointInPoly(pt: Pt, poly: Pt[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
 export function buildLevel(def: LevelDef): Level {
-  const walls = wallQuads(def.outline);
-  const pts = [...def.outline, ...walls.flatMap(q => q)];
+  const walls = [
+    ...wallQuads(def.outline),
+    // Hole walls grow into the hole, away from the walkable area.
+    ...(def.holes ?? []).filter(h => h.length >= 3).flatMap(h => wallQuads(h, WALL_THICKNESS, -1)),
+  ];
+  const pts = [...def.outline, ...wallQuads(def.outline).flatMap(q => q)];
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
   return {
     ...def,

@@ -7,23 +7,26 @@ const ctx = cv.getContext('2d')!;
 
 type Mode = 'outline' | 'sofa' | 'goal';
 const HELP: Record<Mode, string> = {
-  outline: 'Click to add a point (on an edge it inserts there). Drag a point to move it. Double-click or Delete removes a point.',
+  outline: 'Click to add a point to the selected shape (on its edge it inserts there). Drag any point to move it. Double-click or Delete removes a point. Holes are solid blocks the sofa must go around.',
   sofa: 'Click or drag to place the sofa start. Edit size and angle in the fields.',
   goal: 'Drag to draw the goal rectangle. All four sofa corners must end up inside it.',
 };
 
-let def: LevelDef = structuredClone(levelDefs[0]);
+const normalize = (d: LevelDef): LevelDef => { d.holes = (d.holes ?? []).map(h => h.slice()); return d; };
+let def: LevelDef = normalize(structuredClone(levelDefs[0]));
+let active = 0; // polygon being edited: 0 = outline, k = hole k
 try {
   const raw = localStorage.getItem(DRAFT_KEY);
-  if (raw) def = JSON.parse(raw);
+  if (raw) def = normalize(JSON.parse(raw));
 } catch { /* ignore */ }
 
 let mode: Mode = 'outline';
 const history: string[] = [];
 let view = { cx: 3, cy: 4, scale: 40 }; // world center, pixels per meter
-let drag: { kind: 'vertex'; i: number } | { kind: 'sofa' } | { kind: 'goal'; a: Pt } | { kind: 'pan'; x: number; y: number } | null = null;
+let drag: { kind: 'vertex'; k: number; i: number } | { kind: 'sofa' } | { kind: 'goal'; a: Pt } | { kind: 'pan'; x: number; y: number } | null = null;
 let hover: Pt | null = null;
 
+const polys = (): Pt[][] => [def.outline, ...(def.holes ?? [])];
 const snapStep = () => parseFloat($<HTMLSelectElement>('snap').value);
 const snap = (v: number) => Math.round(v / snapStep()) * snapStep();
 const r2 = (v: number) => Math.round(v * 1000) / 1000;
@@ -46,6 +49,7 @@ function formatJson(d: LevelDef): string {
   "hint": ${JSON.stringify(d.hint)},
   "sofa": ${JSON.stringify(d.sofa)},
   "outline": ${pts(d.outline)},
+  "holes": [${(d.holes ?? []).map(h => '\n    ' + pts(h)).join(',')}${d.holes?.length ? '\n  ' : ''}],
   "zones": [\n${zones}\n  ],
   "goal": ${JSON.stringify(d.goal)}
 }
@@ -58,9 +62,13 @@ function syncFields() {
   $<HTMLInputElement>('sd').value = String(def.sofa.depth);
   $<HTMLInputElement>('sa').value = String(Math.round((def.sofa.angle * 180) / Math.PI));
   if (document.activeElement !== $('json')) $<HTMLTextAreaElement>('json').value = formatJson(def);
-  const issues = validateOutline(def.outline);
+  const sel = $<HTMLSelectElement>('target');
+  sel.innerHTML = polys().map((_, k) => `<option value="${k}">${k === 0 ? 'Outer outline' : 'Hole ' + k}</option>`).join('');
+  active = Math.min(active, polys().length - 1);
+  sel.value = String(active);
+  const issues = validateOutline(def.outline, def.holes);
   const st = $('status');
-  st.textContent = issues.length ? '⚠ ' + issues.slice(0, 2).join(' ') : `OK — ${def.outline.length} points`;
+  st.textContent = issues.length ? '⚠ ' + issues.slice(0, 2).join(' ') : `OK — ${def.outline.length} points, ${def.holes?.length ?? 0} holes`;
   st.className = issues.length ? '' : 'ok';
   document.querySelectorAll<HTMLButtonElement>('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   $('modeHelp').textContent = HELP[mode];
@@ -74,22 +82,30 @@ function toWorld(ev: { clientX: number; clientY: number }): Pt {
   const px = (ev.clientX - r.left) * (cv.width / r.width), py = (ev.clientY - r.top) * (cv.height / r.height);
   return [view.cx + (px - cv.width / 2) / view.scale, view.cy + (py - cv.height / 2) / view.scale];
 }
-function nearestVertex(w: Pt): number {
-  let best = -1, bd = 12 / view.scale;
-  def.outline.forEach((p, i) => { const d = Math.hypot(p[0] - w[0], p[1] - w[1]); if (d < bd) { bd = d; best = i; } });
+function nearestVertex(w: Pt): { k: number; i: number } | null {
+  let best: { k: number; i: number } | null = null, bd = 12 / view.scale;
+  polys().forEach((poly, k) => poly.forEach((p, i) => {
+    const d = Math.hypot(p[0] - w[0], p[1] - w[1]);
+    if (d < bd) { bd = d; best = { k, i }; }
+  }));
   return best;
 }
-function nearestEdge(w: Pt): number {
+function nearestEdge(w: Pt, poly: Pt[]): number {
   let best = -1, bd = 8 / view.scale;
-  const n = def.outline.length;
-  for (let i = 0; i < n; i++) {
-    const a = def.outline[i], b = def.outline[(i + 1) % n];
+  const n = poly.length;
+  for (let i = 0; i < n && n > 1; i++) {
+    const a = poly[i], b = poly[(i + 1) % n];
     const dx = b[0] - a[0], dy = b[1] - a[1];
     const t = Math.max(0, Math.min(1, ((w[0] - a[0]) * dx + (w[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
     const d = Math.hypot(a[0] + t * dx - w[0], a[1] + t * dy - w[1]);
     if (d < bd) { bd = d; best = i; }
   }
   return best;
+}
+function removeVertex(v: { k: number; i: number }) {
+  const poly = polys()[v.k];
+  if (poly.length <= 3) return;
+  pushHistory(); poly.splice(v.i, 1); save();
 }
 
 // ---- input -------------------------------------------------------------
@@ -101,12 +117,13 @@ cv.addEventListener('pointerdown', e => {
   const w: Pt = [r2(snap(raw[0])), r2(snap(raw[1]))];
   if (mode === 'outline') {
     const v = nearestVertex(raw);
-    if (v >= 0) { pushHistory(); drag = { kind: 'vertex', i: v }; return; }
+    if (v) { pushHistory(); active = v.k; drag = { kind: 'vertex', k: v.k, i: v.i }; syncFields(); return; }
     pushHistory();
-    const edge = nearestEdge(raw);
-    const at = edge >= 0 ? edge + 1 : def.outline.length;
-    def.outline.splice(at, 0, w);
-    drag = { kind: 'vertex', i: at };
+    const poly = polys()[active];
+    const edge = nearestEdge(raw, poly);
+    const at = edge >= 0 ? edge + 1 : poly.length;
+    poly.splice(at, 0, w);
+    drag = { kind: 'vertex', k: active, i: at };
     save();
   } else if (mode === 'sofa') {
     pushHistory(); drag = { kind: 'sofa' };
@@ -123,7 +140,7 @@ cv.addEventListener('pointermove', e => {
     const r = cv.getBoundingClientRect(), k = cv.width / r.width;
     view.cx -= ((e.clientX - drag.x) * k) / view.scale; view.cy -= ((e.clientY - drag.y) * k) / view.scale;
     drag = { kind: 'pan', x: e.clientX, y: e.clientY };
-  } else if (drag?.kind === 'vertex') { def.outline[drag.i] = w; save(); return; }
+  } else if (drag?.kind === 'vertex') { polys()[drag.k][drag.i] = w; save(); return; }
   else if (drag?.kind === 'sofa') { def.sofa.x = w[0]; def.sofa.y = w[1]; save(); return; }
   else if (drag?.kind === 'goal') {
     def.goal = { x1: Math.min(drag.a[0], w[0]), y1: Math.min(drag.a[1], w[1]), x2: Math.max(drag.a[0], w[0]), y2: Math.max(drag.a[1], w[1]) };
@@ -135,9 +152,9 @@ const endDrag = () => { drag = null; };
 cv.addEventListener('pointerup', endDrag);
 cv.addEventListener('pointercancel', endDrag);
 cv.addEventListener('dblclick', e => {
-  if (mode !== 'outline' || def.outline.length <= 3) return;
+  if (mode !== 'outline') return;
   const v = nearestVertex(toWorld(e));
-  if (v >= 0) { pushHistory(); def.outline.splice(v, 1); save(); }
+  if (v) removeVertex(v);
 });
 cv.addEventListener('wheel', e => {
   e.preventDefault();
@@ -150,20 +167,31 @@ cv.addEventListener('wheel', e => {
 
 function undo() {
   const prev = history.pop();
-  if (prev) { def = JSON.parse(prev); save(); }
+  if (prev) { def = normalize(JSON.parse(prev)); save(); }
 }
 window.addEventListener('keydown', e => {
   if ((e.target as HTMLElement).matches('input, textarea, select')) return;
   if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); undo(); }
-  else if ((e.key === 'Delete' || e.key === 'Backspace') && mode === 'outline' && hover && def.outline.length > 3) {
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && mode === 'outline' && hover) {
     const v = nearestVertex(hover);
-    if (v >= 0) { pushHistory(); def.outline.splice(v, 1); save(); }
+    if (v) removeVertex(v);
   }
 });
 
 document.querySelectorAll<HTMLButtonElement>('#modes button').forEach(b =>
   b.addEventListener('click', () => { mode = b.dataset.mode as Mode; syncFields(); }));
 $('undo').addEventListener('click', undo);
+$('target').addEventListener('change', e => { active = +(e.target as HTMLSelectElement).value; mode = 'outline'; syncFields(); draw(); });
+$('addHole').addEventListener('click', () => {
+  pushHistory();
+  const cx = r2(snap(view.cx)), cy = r2(snap(view.cy)), h = Math.max(snapStep(), r2(snap(1)));
+  def.holes!.push([[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]]);
+  active = def.holes!.length; mode = 'outline'; save();
+});
+$('delHole').addEventListener('click', () => {
+  if (active === 0) return;
+  pushHistory(); def.holes!.splice(active - 1, 1); active = 0; save();
+});
 $('snap').addEventListener('change', draw);
 
 const bind = (id: string, apply: (v: string) => void) =>
@@ -177,7 +205,7 @@ $('json').addEventListener('change', e => {
   try {
     const next = JSON.parse((e.target as HTMLTextAreaElement).value) as LevelDef;
     if (!Array.isArray(next.outline) || !next.sofa || !next.goal) throw new Error('missing outline, sofa or goal');
-    pushHistory(); def = next; $('status').textContent = ''; save();
+    pushHistory(); def = normalize(next); $('status').textContent = ''; save();
   } catch (err) {
     $('status').className = ''; $('status').textContent = '⚠ JSON: ' + (err as Error).message;
   }
@@ -187,7 +215,7 @@ $('copy').addEventListener('click', async () => {
   $('status').className = 'ok'; $('status').textContent = 'Copied JSON to clipboard.';
 });
 $('play').addEventListener('click', () => {
-  if (validateOutline(def.outline).length) { if (!confirm('The outline has problems. Play anyway?')) return; }
+  if (validateOutline(def.outline, def.holes).length) { if (!confirm('The outline has problems. Play anyway?')) return; }
   save();
   window.open('index.html#draft', '_blank');
 });
@@ -195,7 +223,7 @@ const loadSel = $<HTMLSelectElement>('load');
 loadSel.innerHTML = '<option value="">—</option>' + levelDefs.map((l, i) => `<option value="${i}">${l.name}</option>`).join('');
 loadSel.addEventListener('change', () => {
   if (loadSel.value === '') return;
-  pushHistory(); def = structuredClone(levelDefs[+loadSel.value]); loadSel.value = ''; save();
+  pushHistory(); def = normalize(structuredClone(levelDefs[+loadSel.value])); active = 0; loadSel.value = ''; save();
 });
 
 // ---- drawing -----------------------------------------------------------
@@ -223,6 +251,7 @@ function draw() {
   }
 
   const valid = def.outline.length >= 3;
+  const holes = (def.holes ?? []).filter(h => h.length >= 3);
   if (valid) {
     // wall preview, then floor
     ctx.fillStyle = '#d9d2c5';
@@ -232,17 +261,19 @@ function draw() {
       ctx.beginPath(); path(z.poly);
       ctx.fillStyle = z.kind === 'grass' ? '#7fb069' : z.kind === 'room' ? '#e6d3b3' : '#c99a62'; ctx.fill();
     }
+    for (const h of holes) { ctx.beginPath(); path(h); ctx.fillStyle = '#d9d2c5'; ctx.fill(); }
   }
-  // outline edges + vertices
-  ctx.strokeStyle = '#222'; ctx.lineWidth = 2;
-  ctx.beginPath(); def.outline.forEach((p, i) => { const [x, y] = toScreen(...p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
-  if (valid) ctx.closePath(); ctx.stroke();
-  if (mode === 'outline') {
-    def.outline.forEach((p, i) => {
+  // outline / hole edges + vertices
+  polys().forEach((poly, k) => {
+    ctx.strokeStyle = k === active && mode === 'outline' ? '#4a7bd0' : '#222'; ctx.lineWidth = 2;
+    ctx.beginPath(); poly.forEach((p, i) => { const [x, y] = toScreen(...p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    if (poly.length >= 3) ctx.closePath();
+    ctx.stroke();
+    if (mode === 'outline') poly.forEach((p, i) => {
       const [x, y] = toScreen(...p);
-      ctx.fillStyle = i === 0 ? '#e5534b' : '#4a7bd0'; ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fill();
+      ctx.fillStyle = i === 0 ? '#e5534b' : k === active ? '#4a7bd0' : '#8a93a3'; ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fill();
     });
-  }
+  });
 
   // goal
   const g = def.goal, [gx, gy] = toScreen(g.x1, g.y1), [gx2, gy2] = toScreen(g.x2, g.y2);
