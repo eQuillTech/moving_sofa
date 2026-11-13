@@ -17,7 +17,7 @@ function load(idx: number) {
   sim = new SofaWorld(level);
   if (!view) {
     view = new View(canvas, level);
-    view.zoom = window.innerWidth < 700 ? 'follow' : 'fit';
+    view.zoom = 'fit';
   }
   $('title').textContent = level.name;
   $('hint').textContent = level.hint;
@@ -99,7 +99,7 @@ holdButton('rotL', -1);
 holdButton('rotR', 1);
 function toggleZoom() {
   view.zoom = view.zoom === 'fit' ? 'follow' : 'fit';
-  $('zoom').textContent = view.zoom === 'fit' ? 'Zoom in' : 'Show all';
+  $('zoom').textContent = view.zoom === 'fit' ? 'Follow' : 'Show all';
 }
 $('zoom').addEventListener('click', toggleZoom);
 $('reset').addEventListener('click', () => load(levelIdx));
@@ -135,5 +135,5 @@ function frame(now: number) {
 }
 
 load(0);
-$('zoom').textContent = view.zoom === 'fit' ? 'Zoom in' : 'Show all';
+$('zoom').textContent = view.zoom === 'fit' ? 'Follow' : 'Show all';
 requestAnimationFrame(frame);

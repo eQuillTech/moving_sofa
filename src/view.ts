@@ -153,7 +153,7 @@ export class View {
       const bw = (b.x2 - b.x1) * 1.04, bh = (b.y2 - b.y1) * 1.12;
       return { c: this.center, d: Math.max(bw / aspect, bh) / k };
     }
-    const minDim = 7; // meters visible along the screen's shorter side
+    const minDim = 11; // meters visible along the screen's shorter side
     const vh = aspect >= 1 ? minDim : minDim / aspect;
     const vw = vh * aspect;
     const c = new THREE.Vector2(
