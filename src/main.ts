@@ -1,0 +1,139 @@
+import { levels } from './level';
+import { SofaWorld } from './physics';
+import { View } from './view';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const canvas = $<HTMLCanvasElement>('scene');
+
+let levelIdx = 0;
+let sim!: SofaWorld;
+let view!: View;
+let startTime = 0;
+let finishedAt: number | null = null;
+
+function load(idx: number) {
+  levelIdx = idx;
+  const level = levels[idx];
+  sim = new SofaWorld(level);
+  if (!view) {
+    view = new View(canvas, level);
+    view.zoom = window.innerWidth < 700 ? 'follow' : 'fit';
+  }
+  $('title').textContent = level.name;
+  $('hint').textContent = level.hint;
+  $('win').classList.add('hidden');
+  startTime = performance.now();
+  finishedAt = null;
+  pointers.clear();
+  grabId = null;
+}
+
+// ---- input -------------------------------------------------------------
+const pointers = new Map<number, { x: number; y: number }>();
+let grabId: number | null = null;
+let twistPrev: number | null = null;
+let twistPending = 0;   // radians accumulated from gestures/wheel since last frame
+let buttonSpin = 0;     // rad/s from keys / on-screen buttons
+const SPIN = 1.6;
+
+const keys = new Set<string>();
+function updateKeySpin() {
+  buttonSpin = (keys.has('e') || keys.has('arrowright') ? 1 : 0) - (keys.has('q') || keys.has('arrowleft') ? 1 : 0);
+  buttonSpin *= SPIN;
+}
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'r') load(levelIdx);
+  else if (k === 'z') toggleZoom();
+  else { keys.add(k); updateKeySpin(); }
+});
+window.addEventListener('keyup', e => { keys.delete(e.key.toLowerCase()); updateKeySpin(); });
+
+function pairAngle(): number | null {
+  if (pointers.size < 2) return null;
+  const [a, b] = [...pointers.values()];
+  return Math.atan2(b.y - a.y, b.x - a.x);
+}
+
+canvas.addEventListener('pointerdown', e => {
+  canvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (grabId === null) {
+    if (sim.grab(view.screenToWorld(e.clientX, e.clientY))) grabId = e.pointerId;
+  }
+  twistPrev = pairAngle();
+});
+canvas.addEventListener('pointermove', e => {
+  const p = pointers.get(e.pointerId);
+  if (!p) return;
+  p.x = e.clientX; p.y = e.clientY;
+  const ang = pairAngle();
+  if (ang !== null && twistPrev !== null) {
+    let d = ang - twistPrev;
+    if (d > Math.PI) d -= 2 * Math.PI;
+    if (d < -Math.PI) d += 2 * Math.PI;
+    twistPending += d;
+  }
+  twistPrev = ang;
+});
+function endPointer(e: PointerEvent) {
+  pointers.delete(e.pointerId);
+  if (e.pointerId === grabId) { sim.release(); grabId = null; }
+  twistPrev = pairAngle();
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('wheel', e => { e.preventDefault(); twistPending += e.deltaY * 0.003; }, { passive: false });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+function holdButton(id: string, dir: number) {
+  const el = $(id);
+  const down = (e: Event) => { e.preventDefault(); buttonSpin = dir * SPIN; };
+  const up = () => { buttonSpin = 0; updateKeySpin(); };
+  el.addEventListener('pointerdown', down);
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointerleave', up);
+  el.addEventListener('pointercancel', up);
+}
+holdButton('rotL', -1);
+holdButton('rotR', 1);
+function toggleZoom() {
+  view.zoom = view.zoom === 'fit' ? 'follow' : 'fit';
+  $('zoom').textContent = view.zoom === 'fit' ? 'Zoom in' : 'Show all';
+}
+$('zoom').addEventListener('click', toggleZoom);
+$('reset').addEventListener('click', () => load(levelIdx));
+$('again').addEventListener('click', () => load(levelIdx));
+$('next').addEventListener('click', () => load((levelIdx + 1) % levels.length));
+window.addEventListener('resize', () => view.resize());
+
+// ---- main loop ---------------------------------------------------------
+let last = performance.now();
+function frame(now: number) {
+  const dt = Math.min((now - last) / 1000, 0.1);
+  last = now;
+  if (dt > 0) {
+    // Gesture twists become a spin speed for this frame; clamp for stability.
+    const twistSpin = Math.max(-6, Math.min(6, twistPending / dt));
+    twistPending = 0;
+    sim.setSpin(buttonSpin + twistSpin);
+
+    const first = grabId !== null ? pointers.get(grabId) : undefined;
+    if (first) sim.setTarget(view.screenToWorld(first.x, first.y));
+
+    sim.update(dt);
+    view.setPose(sim.pose());
+
+    if (sim.won && finishedAt === null) {
+      finishedAt = now;
+      $('time').textContent = `${((now - startTime) / 1000).toFixed(1)} s`;
+      $('win').classList.remove('hidden');
+    }
+  }
+  view.render(dt, sim.won);
+  requestAnimationFrame(frame);
+}
+
+load(0);
+$('zoom').textContent = view.zoom === 'fit' ? 'Zoom in' : 'Show all';
+requestAnimationFrame(frame);

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#2b2f36" />
+  <title>Moving Sofa</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #2b2f36;
+      font-family: system-ui, -apple-system, sans-serif; color: #fff; overscroll-behavior: none; }
+    #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+      touch-action: none; user-select: none; -webkit-user-select: none; }
+    .hud { position: fixed; left: 0; right: 0; padding: 10px 14px; pointer-events: none;
+      display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; }
+    .top { top: env(safe-area-inset-top); }
+    .bottom { bottom: env(safe-area-inset-bottom); padding-bottom: 14px; justify-content: center; }
+    .card { background: rgba(20,22,26,.72); backdrop-filter: blur(6px); border-radius: 12px; padding: 8px 12px; max-width: 60ch; }
+    .card h1 { margin: 0; font-size: 15px; } .card p { margin: 2px 0 0; font-size: 13px; opacity: .85; }
+    button { pointer-events: auto; font: inherit; font-size: 15px; color: #fff; border: 0; border-radius: 12px;
+      padding: 12px 16px; min-width: 48px; background: rgba(60,66,78,.9); cursor: pointer; touch-action: none; user-select: none; }
+    button:active { background: #4a7bd0; }
+    .row { display: flex; gap: 8px; }
+    #win { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      background: rgba(0,0,0,.45); }
+    #win .card { text-align: center; padding: 22px 28px; } #win h2 { margin: 0 0 6px; font-size: 24px; }
+    #win .row { justify-content: center; margin-top: 14px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div class="hud top">
+    <div class="card"><h1 id="title"></h1><p id="hint"></p></div>
+    <div class="row"><button id="zoom">Zoom in</button><button id="reset">Reset</button></div>
+  </div>
+  <div class="hud bottom">
+    <div class="row"><button id="rotL" aria-label="Rotate left">⟲</button><button id="rotR" aria-label="Rotate right">⟳</button></div>
+  </div>
+  <div id="win" class="hidden">
+    <div class="card">
+      <h2>Sofa delivered! 🛋️</h2>
+      <p>Time: <span id="time"></span></p>
+      <div class="row"><button id="again">Replay</button><button id="next">Next level</button></div>
+    </div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

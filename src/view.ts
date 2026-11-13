@@ -1,0 +1,199 @@
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import type { Level, FloorKind } from './level';
+import type { Pose } from './physics';
+
+const TILT = THREE.MathUtils.degToRad(12);
+const FOV = 35;
+const WALL_H = 0.8;
+const FLOOR_COLOR: Record<FloorKind, number> = { grass: 0x7fb069, wood: 0xc99a62, room: 0xe6d3b3 };
+
+export type ZoomMode = 'fit' | 'follow';
+
+export class View {
+  readonly renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
+  private sofa = new THREE.Group();
+  private goalMat: THREE.MeshBasicMaterial;
+  private center = new THREE.Vector2();
+  private dist = 20;
+  private raycaster = new THREE.Raycaster();
+  private t = 0;
+  zoom: ZoomMode = 'fit';
+
+  constructor(private canvas: HTMLCanvasElement, private level: Level) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.scene.background = new THREE.Color(0x2b2f36);
+
+    this.buildLights();
+    this.buildLevel();
+    this.goalMat = this.buildGoal();
+    this.buildSofa();
+    this.scene.add(this.sofa);
+
+    const b = level.bounds;
+    this.center.set((b.x1 + b.x2) / 2, (b.y1 + b.y2) / 2);
+    this.resize();
+    this.snapCamera();
+  }
+
+  private buildLights() {
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7f70, 1.1));
+    const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+    const b = this.level.bounds;
+    const cx = (b.x1 + b.x2) / 2, cz = (b.y1 + b.y2) / 2;
+    sun.position.set(cx - 6, 18, cz - 4);
+    sun.target.position.set(cx, 0, cz);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const cam = sun.shadow.camera;
+    cam.left = -14; cam.right = 14; cam.top = 14; cam.bottom = -14;
+    cam.near = 1; cam.far = 50;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.03;
+    this.scene.add(sun, sun.target);
+  }
+
+  private buildLevel() {
+    for (const f of this.level.floors) {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(f.x2 - f.x1, 0.1, f.y2 - f.y1),
+        new THREE.MeshStandardMaterial({ color: FLOOR_COLOR[f.kind], roughness: 0.9 }),
+      );
+      m.position.set((f.x1 + f.x2) / 2, -0.05, (f.y1 + f.y2) / 2);
+      m.receiveShadow = true;
+      this.scene.add(m);
+    }
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xf3efe8, roughness: 0.8 });
+    const topMat = new THREE.MeshStandardMaterial({ color: 0xd9d2c5, roughness: 0.8 });
+    for (const w of this.level.walls) {
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(w.x2 - w.x1, WALL_H, w.y2 - w.y1),
+        [wallMat, wallMat, topMat, wallMat, wallMat, wallMat], // +x -x +y -y +z -z
+      );
+      m.position.set((w.x1 + w.x2) / 2, WALL_H / 2, (w.y1 + w.y2) / 2);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      this.scene.add(m);
+    }
+    // Door mat just outside the front door.
+    const mat = new THREE.Mesh(
+      new THREE.BoxGeometry(0.9, 0.02, 1.0),
+      new THREE.MeshStandardMaterial({ color: 0x8c4a3c, roughness: 1 }),
+    );
+    mat.position.set(-0.7, 0.01, 0.65);
+    mat.receiveShadow = true;
+    this.scene.add(mat);
+  }
+
+  private buildGoal(): THREE.MeshBasicMaterial {
+    const g = this.level.goal;
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = Math.round(512 * (g.y2 - g.y1) / (g.x2 - g.x1));
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = 'rgba(80, 220, 140, 0.28)';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.strokeStyle = 'rgba(30, 160, 90, 1)';
+    ctx.lineWidth = 8;
+    ctx.setLineDash([26, 18]);
+    ctx.strokeRect(8, 8, c.width - 16, c.height - 16);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(g.x2 - g.x1, g.y2 - g.y1), mat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set((g.x1 + g.x2) / 2, 0.015, (g.y1 + g.y2) / 2);
+    this.scene.add(m);
+    return mat;
+  }
+
+  private buildSofa() {
+    const { length: L, depth: D } = this.level.sofa;
+    const fabric = new THREE.MeshStandardMaterial({ color: 0x3f6fb5, roughness: 0.85 });
+    const cushion = new THREE.MeshStandardMaterial({ color: 0x5a8bd1, roughness: 0.85 });
+    const add = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) => {
+      const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, 0.06), mat);
+      m.position.set(x, y, z);
+      m.castShadow = true; m.receiveShadow = true;
+      this.sofa.add(m);
+    };
+    const backT = 0.2, armT = 0.18;
+    add(L, 0.3, D, 0, 0.15, 0, fabric);                                   // base
+    add(L, 0.55, backT, 0, 0.45, -(D / 2 - backT / 2), fabric);           // back (local -y side)
+    for (const s of [-1, 1]) add(armT, 0.42, D, s * (L / 2 - armT / 2), 0.36, 0, fabric); // arms
+    const seatW = (L - 2 * armT) / 2, seatD = D - backT;
+    for (const s of [-1, 1])
+      add(seatW - 0.03, 0.14, seatD - 0.03, s * seatW / 2, 0.37, backT / 2, cushion);
+  }
+
+  setPose(p: Pose) {
+    this.sofa.position.set(p.x, 0, p.y);
+    this.sofa.rotation.y = -p.angle;
+    this.focus.set(p.x, p.y);
+  }
+  private focus = new THREE.Vector2();
+
+  resize() {
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private target(): { c: THREE.Vector2; d: number } {
+    const b = this.level.bounds;
+    const aspect = this.camera.aspect;
+    const k = 2 * Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    if (this.zoom === 'fit') {
+      const bw = (b.x2 - b.x1) * 1.04, bh = (b.y2 - b.y1) * 1.12;
+      return { c: this.center, d: Math.max(bw / aspect, bh) / k };
+    }
+    const minDim = 7; // meters visible along the screen's shorter side
+    const vh = aspect >= 1 ? minDim : minDim / aspect;
+    const vw = vh * aspect;
+    const c = new THREE.Vector2(
+      THREE.MathUtils.clamp(this.focus.x, b.x1 + vw / 2, Math.max(b.x1 + vw / 2, b.x2 - vw / 2)),
+      THREE.MathUtils.clamp(this.focus.y, b.y1 + vh / 2, Math.max(b.y1 + vh / 2, b.y2 - vh / 2)),
+    );
+    return { c, d: vh / k };
+  }
+
+  private placeCamera() {
+    const { x, y } = this.center;
+    this.camera.position.set(x, this.dist * Math.cos(TILT), y + this.dist * Math.sin(TILT));
+    this.camera.lookAt(x, 0, y);
+    this.camera.updateMatrixWorld();
+  }
+
+  private snapCamera() {
+    const t = this.target();
+    this.center.copy(t.c); this.dist = t.d;
+    this.placeCamera();
+  }
+
+  /** Project a screen point onto the horizontal plane at the given height. */
+  screenToWorld(clientX: number, clientY: number, height = 0.35): { x: number; y: number } {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hit = new THREE.Vector3();
+    this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -height), hit);
+    return { x: hit.x, y: hit.z };
+  }
+
+  render(dt: number, won: boolean) {
+    this.t += dt;
+    const t = this.target();
+    const a = 1 - Math.exp(-5 * dt);
+    this.center.lerp(t.c, a);
+    this.dist += (t.d - this.dist) * a;
+    this.placeCamera();
+    this.goalMat.opacity = won ? 1 : 0.75 + 0.25 * Math.sin(this.t * 3);
+    this.renderer.render(this.scene, this.camera);
+  }
+}
