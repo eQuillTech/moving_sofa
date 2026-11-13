@@ -1,9 +1,21 @@
-import { levels } from './level';
+import { levels as builtIn, DRAFT_KEY } from './levels';
+import { buildLevel, type Level } from './level';
 import { SofaWorld } from './physics';
 import { View } from './view';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('scene');
+
+// "#draft" plays the level most recently saved by the editor.
+function loadDraft(): Level | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    return raw ? buildLevel(JSON.parse(raw)) : null;
+  } catch { return null; }
+}
+const draft = location.hash === '#draft' ? loadDraft() : null;
+const levels: Level[] = draft ? [draft] : builtIn;
+if (draft) $('edit').classList.remove('hidden');
 
 let levelIdx = 0;
 let sim!: SofaWorld;

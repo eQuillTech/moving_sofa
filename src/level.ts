@@ -1,47 +1,88 @@
-// Levels are plain data. Plan view coordinates: meters, x right, y down.
+// A level is authored as a floor outline (the area the sofa may occupy), in
+// meters, x right, y down. Walls are generated outward from the outline.
 
+export type Pt = [number, number];
 export interface Rect { x1: number; y1: number; x2: number; y2: number }
 export type FloorKind = 'grass' | 'wood' | 'room';
-export interface FloorRect extends Rect { kind: FloorKind }
 
-export interface Level {
+export interface LevelDef {
   name: string;
   hint: string;
   sofa: { length: number; depth: number; x: number; y: number; angle: number };
-  floors: FloorRect[];
-  walls: Rect[];
+  /** Walkable region, a simple polygon. Any winding order. */
+  outline: Pt[];
+  /** Optional floor coloring (drawn over the default wood floor). */
+  zones?: { kind: FloorKind; poly: Pt[] }[];
   goal: Rect;
+}
+
+export interface Level extends LevelDef {
+  /** One convex quad per outline edge, forming the wall ring around the outline. */
+  walls: Pt[][];
   bounds: Rect;
 }
 
-const r = (x1: number, y1: number, x2: number, y2: number): Rect => ({ x1, y1, x2, y2 });
+export const WALL_THICKNESS = 0.3;
+const MAX_MITER = 2.5; // cap on miter length, in wall thicknesses
 
-// Corridor width 1.3, sofa 1.9 x 0.7. Passable around a right-angle corner
-// (needs w*(cos+sin) >= L*sin*cos + d for all angles; at 45deg: 1.84 >= 1.65).
-export const level1: Level = {
-  name: 'Level 1 — The Turn',
-  hint: 'Get the sofa through the front door, around the corner, and into the living room.',
-  sofa: { length: 1.9, depth: 0.7, x: -2.4, y: 0.65, angle: 0 },
-  floors: [
-    { ...r(-5, -2, 0, 3), kind: 'grass' },
-    { ...r(0, 0, 7.3, 1.3), kind: 'wood' },
-    { ...r(6, 1.3, 7.3, 6), kind: 'wood' },
-    { ...r(3, 6, 11, 10), kind: 'room' },
-  ],
-  walls: [
-    // yard fence
-    r(-5.3, -2.3, 0, -2), r(-5.3, -2.3, -5, 3.3), r(-5.3, 3, 0, 3.3),
-    // house front wall with a door gap at y 0..1.3
-    r(-0.3, -2.3, 0, 0), r(-0.3, 1.3, 0, 3.3),
-    // corridor
-    r(0, -0.3, 7.6, 0), r(7.3, -0.3, 7.6, 5.7),
-    r(0, 1.3, 6, 1.6), r(5.7, 1.3, 6, 5.7),
-    // living room
-    r(2.7, 5.7, 6, 6), r(7.3, 5.7, 11.3, 6),
-    r(2.7, 5.7, 3, 10.3), r(11, 5.7, 11.3, 10.3), r(2.7, 10, 11.3, 10.3),
-  ],
-  goal: r(4.4, 7.0, 8.9, 9.6),
-  bounds: r(-5.3, -2.3, 11.3, 10.3),
-};
+export function signedArea(p: Pt[]): number {
+  let a = 0;
+  for (let i = 0; i < p.length; i++) {
+    const [x1, y1] = p[i], [x2, y2] = p[(i + 1) % p.length];
+    a += x1 * y2 - x2 * y1;
+  }
+  return a / 2;
+}
 
-export const levels: Level[] = [level1];
+/** Wall quads [P_i, P_i+1, outer_i+1, outer_i] around the outline, mitered at corners. */
+export function wallQuads(outline: Pt[], t = WALL_THICKNESS): Pt[][] {
+  const n = outline.length;
+  const sign = Math.sign(signedArea(outline)) || 1;
+  // Outward unit normal of each edge (in x-right, y-down coordinates).
+  const normals = outline.map((p, i) => {
+    const q = outline[(i + 1) % n];
+    const dx = q[0] - p[0], dy = q[1] - p[1];
+    const len = Math.hypot(dx, dy) || 1;
+    return [(sign * dy) / len, (-sign * dx) / len] as Pt;
+  });
+  const outer: Pt[] = outline.map((p, i) => {
+    const a = normals[(i + n - 1) % n], b = normals[i];
+    let mx = a[0] + b[0], my = a[1] + b[1];
+    const ml = Math.hypot(mx, my) || 1;
+    mx /= ml; my /= ml;
+    const k = Math.min(t / Math.max(mx * b[0] + my * b[1], 1e-3), t * MAX_MITER);
+    return [p[0] + mx * k, p[1] + my * k];
+  });
+  return outline.map((p, i) => [p, outline[(i + 1) % n], outer[(i + 1) % n], outer[i]]);
+}
+
+function segmentsCross(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
+  const o = (p: Pt, q: Pt, r: Pt) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+  return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
+}
+
+/** Human-readable problems with an outline (empty if it looks fine). */
+export function validateOutline(outline: Pt[]): string[] {
+  const issues: string[] = [];
+  const n = outline.length;
+  if (n < 3) return ['Outline needs at least 3 points.'];
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      if (segmentsCross(outline[i], outline[(i + 1) % n], outline[j], outline[(j + 1) % n]))
+        issues.push(`Edges ${i} and ${j} cross.`);
+    }
+  }
+  return issues;
+}
+
+export function buildLevel(def: LevelDef): Level {
+  const walls = wallQuads(def.outline);
+  const pts = [...def.outline, ...walls.flatMap(q => q)];
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  return {
+    ...def,
+    walls,
+    bounds: { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) },
+  };
+}

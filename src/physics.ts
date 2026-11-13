@@ -1,5 +1,5 @@
 // Pure planck.js simulation: no DOM or rendering, so it can run headless.
-import { World, Vec2, Box, MouseJoint, Body } from 'planck';
+import { World, Vec2, Box, PolygonShape, MouseJoint, Body } from 'planck';
 import type { Level } from './level';
 
 const STEP = 1 / 120;
@@ -22,10 +22,9 @@ export class SofaWorld {
     this.ground = this.world.createBody();
 
     const walls = this.world.createBody({ type: 'static' });
-    for (const w of level.walls) {
-      const hw = (w.x2 - w.x1) / 2, hh = (w.y2 - w.y1) / 2;
+    for (const quad of level.walls) {
       walls.createFixture({
-        shape: new Box(hw, hh, new Vec2(w.x1 + hw, w.y1 + hh), 0),
+        shape: new PolygonShape(quad.map(([x, y]) => new Vec2(x, y))),
         friction: 0.2,
       });
     }

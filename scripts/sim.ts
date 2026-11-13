@@ -1,6 +1,7 @@
 // Headless check: can a scripted "player" drag the sofa through level 1?
 import { SofaWorld } from '../src/physics';
-import { level1 } from '../src/level';
+import { levels } from '../src/levels';
+const level1 = levels[0];
 
 const sim = new SofaWorld(level1);
 // Waypoints for the grab point's target, with desired sofa angle at each.

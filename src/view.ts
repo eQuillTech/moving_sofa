@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import type { Level, FloorKind } from './level';
+import type { Level, FloorKind, Pt } from './level';
 import type { Pose } from './physics';
 
 const TILT = THREE.MathUtils.degToRad(12);
@@ -58,36 +58,35 @@ export class View {
     this.scene.add(sun, sun.target);
   }
 
+  /** Flat polygon in the plan (x, y) -> world (x, height, y). */
+  private flatShape(poly: Pt[]): THREE.Shape {
+    return new THREE.Shape(poly.map(([x, y]) => new THREE.Vector2(x, -y)));
+  }
+
   private buildLevel() {
-    for (const f of this.level.floors) {
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(f.x2 - f.x1, 0.1, f.y2 - f.y1),
-        new THREE.MeshStandardMaterial({ color: FLOOR_COLOR[f.kind], roughness: 0.9 }),
-      );
-      m.position.set((f.x1 + f.x2) / 2, -0.05, (f.y1 + f.y2) / 2);
+    const addFloor = (poly: Pt[], color: number, y: number) => {
+      const g = new THREE.ShapeGeometry(this.flatShape(poly));
+      g.rotateX(-Math.PI / 2);
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+        color, roughness: 0.9, side: THREE.DoubleSide,
+      }));
+      m.position.y = y;
       m.receiveShadow = true;
       this.scene.add(m);
-    }
+    };
+    addFloor(this.level.outline, FLOOR_COLOR.wood, 0);
+    for (const z of this.level.zones ?? []) addFloor(z.poly, FLOOR_COLOR[z.kind], 0.004);
+
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xf3efe8, roughness: 0.8 });
     const topMat = new THREE.MeshStandardMaterial({ color: 0xd9d2c5, roughness: 0.8 });
-    for (const w of this.level.walls) {
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(w.x2 - w.x1, WALL_H, w.y2 - w.y1),
-        [wallMat, wallMat, topMat, wallMat, wallMat, wallMat], // +x -x +y -y +z -z
-      );
-      m.position.set((w.x1 + w.x2) / 2, WALL_H / 2, (w.y1 + w.y2) / 2);
+    for (const quad of this.level.walls) {
+      const g = new THREE.ExtrudeGeometry(this.flatShape(quad), { depth: WALL_H, bevelEnabled: false });
+      g.rotateX(-Math.PI / 2);
+      const m = new THREE.Mesh(g, [topMat, wallMat]); // group 0: caps, group 1: sides
       m.castShadow = true;
       m.receiveShadow = true;
       this.scene.add(m);
     }
-    // Door mat just outside the front door.
-    const mat = new THREE.Mesh(
-      new THREE.BoxGeometry(0.9, 0.02, 1.0),
-      new THREE.MeshStandardMaterial({ color: 0x8c4a3c, roughness: 1 }),
-    );
-    mat.position.set(-0.7, 0.01, 0.65);
-    mat.receiveShadow = true;
-    this.scene.add(mat);
   }
 
   private buildGoal(): THREE.MeshBasicMaterial {
