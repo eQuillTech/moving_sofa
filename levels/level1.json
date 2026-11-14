@@ -1,6 +1,6 @@
 {
   "name": "Level 1 — The Turn",
-  "hint": "Get the sofa through the front door, around the corner, and into the living room.",
+  "hint": "Get the sofa into the living room.",
   "sofa": {"length":1.9,"depth":0.7,"x":-2.4,"y":0.65,"angle":0},
   "outline": [[-5, -2], [0, -2], [0, 0], [7.3, 0], [7.3, 6], [11, 6], [11, 10], [3, 10], [3, 6], [6, 6], [6, 1.3], [0, 1.3], [0, 3], [-5, 3]],
   "holes": [],
