@@ -6,6 +6,14 @@ import { View } from './view';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('scene');
 
+function showError(what: string, err: unknown) {
+  const el = $('err');
+  el.classList.remove('hidden');
+  el.textContent = `${what}\n${err instanceof Error ? err.message : String(err)}\n${navigator.userAgent}`;
+}
+window.addEventListener('error', e => showError('Error:', e.error ?? e.message));
+window.addEventListener('unhandledrejection', e => showError('Error:', e.reason));
+
 // "#draft" plays the level most recently saved by the editor.
 function loadDraft(): Level | null {
   try {
@@ -13,7 +21,7 @@ function loadDraft(): Level | null {
     return raw ? buildLevel(JSON.parse(raw)) : null;
   } catch { return null; }
 }
-const draft = location.hash === '#draft' ? loadDraft() : null;
+const draft = __EDITOR__ && location.hash === '#draft' ? loadDraft() : null;
 const levels: Level[] = draft ? [draft] : builtIn;
 if (draft) $('edit').classList.remove('hidden');
 
@@ -28,8 +36,15 @@ function load(idx: number) {
   const level = levels[idx];
   sim = new SofaWorld(level);
   if (!view) {
-    view = new View(canvas, level);
+    try {
+      view = new View(canvas, level);
+    } catch (err) {
+      showError('Could not start 3D graphics (WebGL).', err);
+      throw err;
+    }
     view.zoom = 'fit';
+  } else {
+    view.setLevel(level);
   }
   $('title').textContent = level.name;
   $('hint').textContent = level.hint;

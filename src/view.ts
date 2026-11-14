@@ -15,47 +15,82 @@ export class View {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
   private sofa = new THREE.Group();
-  private goalMat: THREE.MeshBasicMaterial;
+  private levelGroup = new THREE.Group(); // everything specific to the current level
+  private sun!: THREE.DirectionalLight;
+  private goalMat!: THREE.MeshBasicMaterial;
   private center = new THREE.Vector2();
   private dist = 20;
   private raycaster = new THREE.Raycaster();
   private t = 0;
   zoom: ZoomMode = 'fit';
 
-  constructor(private canvas: HTMLCanvasElement, private level: Level) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = true;
+  private level!: Level;
+
+  constructor(private canvas: HTMLCanvasElement, level: Level) {
+    // "?lite" is for old GPUs: no antialiasing, no shadows, 1x pixel ratio.
+    const lite = new URLSearchParams(location.search).has('lite');
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !lite });
+    this.renderer.setPixelRatio(lite ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = !lite;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene.background = new THREE.Color(0x2b2f36);
 
-    this.buildLights();
-    this.buildLevel();
-    this.goalMat = this.buildGoal();
-    this.buildSofa();
-    this.scene.add(this.sofa);
-
-    const b = level.bounds;
-    this.center.set((b.x1 + b.x2) / 2, (b.y1 + b.y2) / 2);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7f70, 1.1));
+    this.scene.add(this.levelGroup);
+    this.createSun();
+    this.setLevel(level);
     this.resize();
     this.snapCamera();
   }
 
-  private buildLights() {
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7f70, 1.1));
-    const sun = new THREE.DirectionalLight(0xffffff, 2.0);
-    const b = this.level.bounds;
-    const cx = (b.x1 + b.x2) / 2, cz = (b.y1 + b.y2) / 2;
-    sun.position.set(cx - 6, 18, cz - 4);
-    sun.target.position.set(cx, 0, cz);
+  /** Replace the scene contents with a new level. */
+  setLevel(level: Level) {
+    this.level = level;
+    for (const child of [...this.levelGroup.children]) {
+      this.levelGroup.remove(child);
+      child.traverse(o => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        m.geometry.dispose();
+        for (const mat of Array.isArray(m.material) ? m.material : [m.material]) {
+          (mat as THREE.MeshBasicMaterial).map?.dispose();
+          mat.dispose();
+        }
+      });
+    }
+    this.placeSun();
+    this.buildLevel();
+    this.goalMat = this.buildGoal();
+    this.sofa = new THREE.Group();
+    this.buildSofa();
+    this.levelGroup.add(this.sofa);
+    const b = level.bounds;
+    this.center.set((b.x1 + b.x2) / 2, (b.y1 + b.y2) / 2);
+    this.snapCamera();
+  }
+
+  private createSun() {
+    const sun = (this.sun = new THREE.DirectionalLight(0xffffff, 2.0));
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    const cam = sun.shadow.camera;
-    cam.left = -14; cam.right = 14; cam.top = 14; cam.bottom = -14;
-    cam.near = 1; cam.far = 50;
+    sun.castShadow = this.renderer.shadowMap.enabled;
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 80;
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.03;
     this.scene.add(sun, sun.target);
+  }
+
+  /** Aim the sun and size its shadow map to cover the current level. */
+  private placeSun() {
+    const b = this.level.bounds;
+    const cx = (b.x1 + b.x2) / 2, cz = (b.y1 + b.y2) / 2;
+    const half = Math.max(b.x2 - b.x1, b.y2 - b.y1) / 2 + 2;
+    this.sun.position.set(cx - 6, 18, cz - 4);
+    this.sun.target.position.set(cx, 0, cz);
+    const cam = this.sun.shadow.camera;
+    cam.left = -half; cam.right = half; cam.top = half; cam.bottom = -half;
+    cam.updateProjectionMatrix();
   }
 
   /** Flat polygon in the plan (x, y) -> world (x, height, y). */
@@ -75,7 +110,7 @@ export class View {
       }));
       m.position.y = y;
       m.receiveShadow = true;
-      this.scene.add(m);
+      this.levelGroup.add(m);
     };
     addFloor(this.level.outline, FLOOR_COLOR.wood, 0, holes);
     for (const z of this.level.zones ?? []) addFloor(z.poly, FLOOR_COLOR[z.kind], 0.004);
@@ -89,7 +124,7 @@ export class View {
       const m = new THREE.Mesh(g, topMat);
       m.position.y = WALL_H;
       m.receiveShadow = true;
-      this.scene.add(m);
+      this.levelGroup.add(m);
     }
     for (const quad of this.level.walls) {
       const g = new THREE.ExtrudeGeometry(this.flatShape(quad), { depth: WALL_H, bevelEnabled: false });
@@ -97,7 +132,7 @@ export class View {
       const m = new THREE.Mesh(g, [topMat, wallMat]); // group 0: caps, group 1: sides
       m.castShadow = true;
       m.receiveShadow = true;
-      this.scene.add(m);
+      this.levelGroup.add(m);
     }
   }
 
@@ -118,7 +153,7 @@ export class View {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(g.x2 - g.x1, g.y2 - g.y1), mat);
     m.rotation.x = -Math.PI / 2;
     m.position.set((g.x1 + g.x2) / 2, 0.015, (g.y1 + g.y2) / 2);
-    this.scene.add(m);
+    this.levelGroup.add(m);
     return mat;
   }
 
