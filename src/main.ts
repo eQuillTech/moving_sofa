@@ -42,13 +42,15 @@ function load(idx: number) {
       showError('Could not start 3D graphics (WebGL).', err);
       throw err;
     }
-    view.zoom = 'fit';
+    // Phones start zoomed in on the sofa; bigger screens show the whole plan.
+    view.zoom = Math.min(window.innerWidth, window.innerHeight) < 700 ? 'follow' : 'fit';
   } else {
     view.setLevel(level);
   }
   $('title').textContent = level.name;
   $('hint').textContent = level.hint;
   $('win').classList.add('hidden');
+  $('info').classList.remove('hidden');
   startTime = performance.now();
   finishedAt = null;
   pointers.clear();
@@ -83,6 +85,7 @@ function pairAngle(): number | null {
 }
 
 canvas.addEventListener('pointerdown', e => {
+  $('info').classList.add('hidden'); // tapping anywhere dismisses the hint
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (grabId === null) {
