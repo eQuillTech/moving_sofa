@@ -1,0 +1,36 @@
+name: Deploy to equilltech.com/sofa
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # lets you run it by hand from the Actions tab
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Play-only build: no editor. Output goes to dist-game/.
+      - run: npm run build:game
+
+      - name: Upload to the website over FTP
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_SERVER }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps               # use "ftp" only if your host has no FTPS
+          local-dir: ./dist-game/
+          server-dir: ${{ secrets.FTP_DIR }}   # e.g. /public_html/sofa/  (must end with a slash)
