@@ -36,9 +36,15 @@
       <small id="modeHelp"></small>
       <div class="row">
         <label>Editing <select id="target"></select></label>
-        <button id="addHole">+ Hole</button>
-        <button id="delHole">Delete hole</button>
       </div>
+      <div class="row">
+        <button id="addHole">+ Hole</button>
+        <button id="addZone">+ Floor zone</button>
+        <button id="delShape">Delete shape</button>
+      </div>
+      <label id="kindRow">Floor type of this zone
+        <select id="zoneKind"><option value="wood">wood</option><option value="room">room (cream)</option><option value="grass">grass</option></select>
+      </label>
       <div class="row">
         <label>Grid snap <select id="snap"><option>0.05</option><option selected>0.1</option><option>0.25</option><option>0.5</option><option>1</option></select></label>
         <label>Load level <select id="load"></select></label>
@@ -49,6 +55,10 @@
         <label>Sofa length <input id="sl" type="number" step="0.05" min="0.3" /></label>
         <label>Sofa depth <input id="sd" type="number" step="0.05" min="0.2" /></label>
         <label>Angle ° <input id="sa" type="number" step="5" /></label>
+      </div>
+      <div class="row">
+        <label>Wing length <input id="sw" type="number" step="0.05" min="0" /></label>
+        <label>Bend ° (0–90) <input id="sb" type="number" step="5" min="0" max="90" /></label>
       </div>
       <div id="status"></div>
       <div class="row">

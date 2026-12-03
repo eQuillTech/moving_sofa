@@ -1,6 +1,7 @@
 // Pure planck.js simulation: no DOM or rendering, so it can run headless.
 import { World, Vec2, Box, PolygonShape, MouseJoint, Body } from 'planck';
 import type { Level } from './level';
+import { nearSofa, sofaParts, sofaVertices } from './sofa';
 
 const STEP = 1 / 120;
 const WIN_HOLD = 0.4; // seconds the sofa must stay in the goal
@@ -39,12 +40,14 @@ export class SofaWorld {
       angularDamping: 10,
       bullet: true,
     });
-    this.sofa.createFixture({
-      shape: new Box(s.length / 2, s.depth / 2),
-      density: 1,
-      friction: 0.2,
-      restitution: 0,
-    });
+    for (const poly of sofaParts(s)) {
+      this.sofa.createFixture({
+        shape: new PolygonShape(poly.map(([x, y]) => new Vec2(x, y))),
+        density: 1,
+        friction: 0.2,
+        restitution: 0,
+      });
+    }
   }
 
   pose(): Pose {
@@ -55,8 +58,7 @@ export class SofaWorld {
   /** Is world point p on (or just next to) the sofa? Generous for fingers. */
   hit(p: { x: number; y: number }, margin = 0.25): boolean {
     const l = this.sofa.getLocalPoint(new Vec2(p.x, p.y));
-    const s = this.level.sofa;
-    return Math.abs(l.x) <= s.length / 2 + margin && Math.abs(l.y) <= s.depth / 2 + margin;
+    return nearSofa(this.level.sofa, [l.x, l.y], margin);
   }
 
   grab(p: { x: number; y: number }): boolean {
@@ -96,11 +98,9 @@ export class SofaWorld {
     }
   }
 
-  /** The four sofa corners in world space. */
+  /** Every sofa corner in world space. */
   corners(): Vec2[] {
-    const { length: L, depth: D } = this.level.sofa;
-    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) =>
-      this.sofa.getWorldPoint(new Vec2((a * L) / 2, (b * D) / 2)));
+    return sofaVertices(this.level.sofa).map(([x, y]) => this.sofa.getWorldPoint(new Vec2(x, y)));
   }
 
   private checkWin() {

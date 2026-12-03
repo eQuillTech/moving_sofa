@@ -1,5 +1,6 @@
 import { buildLevel, validateOutline, type LevelDef, type Pt } from './level';
 import { levelDefs, DRAFT_KEY } from './levels';
+import { sofaParts, MAX_BEND } from './sofa';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const cv = $<HTMLCanvasElement>('cv');
@@ -9,12 +10,16 @@ type Mode = 'outline' | 'sofa' | 'goal';
 const HELP: Record<Mode, string> = {
   outline: 'Click to add a point to the selected shape (on its edge it inserts there). Drag any point to move it. Double-click or Delete removes a point. Holes are solid blocks the sofa must go around.',
   sofa: 'Click or drag to place the sofa start. Edit size and angle in the fields.',
-  goal: 'Drag to draw the goal rectangle. All four sofa corners must end up inside it.',
+  goal: 'Drag to draw the goal rectangle. Every corner of the sofa must end up inside it.',
 };
 
-const normalize = (d: LevelDef): LevelDef => { d.holes = (d.holes ?? []).map(h => h.slice()); return d; };
+const normalize = (d: LevelDef): LevelDef => {
+  d.holes = (d.holes ?? []).map(h => h.slice());
+  d.zones = d.zones ?? [];
+  return d;
+};
 let def: LevelDef = normalize(structuredClone(levelDefs[0]));
-let active = 0; // polygon being edited: 0 = outline, k = hole k
+let active = 0; // shape being edited: 0 = outline, then the holes, then the floor zones
 try {
   const raw = localStorage.getItem(DRAFT_KEY);
   if (raw) def = normalize(JSON.parse(raw));
@@ -26,7 +31,12 @@ let view = { cx: 3, cy: 4, scale: 40 }; // world center, pixels per meter
 let drag: { kind: 'vertex'; k: number; i: number } | { kind: 'sofa' } | { kind: 'goal'; a: Pt } | { kind: 'pan'; x: number; y: number } | null = null;
 let hover: Pt | null = null;
 
-const polys = (): Pt[][] => [def.outline, ...(def.holes ?? [])];
+const polys = (): Pt[][] => [def.outline, ...(def.holes ?? []), ...(def.zones ?? []).map(z => z.poly)];
+const holeCount = () => def.holes?.length ?? 0;
+/** The zone being edited, or null if the active shape is the outline or a hole. */
+const activeZone = () => (active > holeCount() ? def.zones![active - holeCount() - 1] : null);
+const shapeLabel = (k: number) =>
+  k === 0 ? 'Outer outline' : k <= holeCount() ? `Hole ${k}` : `Zone ${k - holeCount()} (${def.zones![k - holeCount() - 1].kind})`;
 const snapStep = () => parseFloat($<HTMLSelectElement>('snap').value);
 const snap = (v: number) => Math.round(v / snapStep()) * snapStep();
 const r2 = (v: number) => Math.round(v * 1000) / 1000;
@@ -60,15 +70,21 @@ function syncFields() {
   $<HTMLInputElement>('hint').value = def.hint;
   $<HTMLInputElement>('sl').value = String(def.sofa.length);
   $<HTMLInputElement>('sd').value = String(def.sofa.depth);
+  $<HTMLInputElement>('sw').value = String(def.sofa.wing ?? 0);
+  $<HTMLInputElement>('sb').value = String(def.sofa.bend ?? 0);
   $<HTMLInputElement>('sa').value = String(Math.round((def.sofa.angle * 180) / Math.PI));
   if (document.activeElement !== $('json')) $<HTMLTextAreaElement>('json').value = formatJson(def);
   const sel = $<HTMLSelectElement>('target');
-  sel.innerHTML = polys().map((_, k) => `<option value="${k}">${k === 0 ? 'Outer outline' : 'Hole ' + k}</option>`).join('');
+  sel.innerHTML = polys().map((_, k) => `<option value="${k}">${shapeLabel(k)}</option>`).join('');
   active = Math.min(active, polys().length - 1);
   sel.value = String(active);
+  const zone = activeZone();
+  $('kindRow').style.display = zone ? '' : 'none';
+  if (zone) $<HTMLSelectElement>('zoneKind').value = zone.kind;
+  $<HTMLButtonElement>('delShape').disabled = active === 0;
   const issues = validateOutline(def.outline, def.holes);
   const st = $('status');
-  st.textContent = issues.length ? '⚠ ' + issues.slice(0, 2).join(' ') : `OK — ${def.outline.length} points, ${def.holes?.length ?? 0} holes`;
+  st.textContent = issues.length ? '⚠ ' + issues.slice(0, 2).join(' ') : `OK — ${def.outline.length} points, ${holeCount()} holes, ${def.zones?.length ?? 0} zones`;
   st.className = issues.length ? '' : 'ok';
   document.querySelectorAll<HTMLButtonElement>('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   $('modeHelp').textContent = HELP[mode];
@@ -188,9 +204,23 @@ $('addHole').addEventListener('click', () => {
   def.holes!.push([[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]]);
   active = def.holes!.length; mode = 'outline'; save();
 });
-$('delHole').addEventListener('click', () => {
+$('addZone').addEventListener('click', () => {
+  pushHistory();
+  const cx = r2(snap(view.cx)), cy = r2(snap(view.cy)), h = Math.max(snapStep(), r2(snap(2)));
+  def.zones!.push({ kind: 'room', poly: [[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]] });
+  active = holeCount() + def.zones!.length; mode = 'outline'; save();
+});
+$('delShape').addEventListener('click', () => {
   if (active === 0) return;
-  pushHistory(); def.holes!.splice(active - 1, 1); active = 0; save();
+  pushHistory();
+  if (active <= holeCount()) def.holes!.splice(active - 1, 1);
+  else def.zones!.splice(active - holeCount() - 1, 1);
+  active = 0; save();
+});
+$('zoneKind').addEventListener('change', e => {
+  const z = activeZone();
+  if (!z) return;
+  pushHistory(); z.kind = (e.target as HTMLSelectElement).value as typeof z.kind; save();
 });
 $('snap').addEventListener('change', draw);
 
@@ -200,6 +230,8 @@ bind('name', v => (def.name = v));
 bind('hint', v => (def.hint = v));
 bind('sl', v => (def.sofa.length = Math.max(0.3, parseFloat(v) || def.sofa.length)));
 bind('sd', v => (def.sofa.depth = Math.max(0.2, parseFloat(v) || def.sofa.depth)));
+bind('sw', v => (def.sofa.wing = Math.max(0, parseFloat(v) || 0)));
+bind('sb', v => (def.sofa.bend = Math.min(MAX_BEND, Math.max(0, parseFloat(v) || 0))));
 bind('sa', v => (def.sofa.angle = ((parseFloat(v) || 0) * Math.PI) / 180));
 $('json').addEventListener('change', e => {
   try {
@@ -283,8 +315,22 @@ function draw() {
   // sofa
   const s = def.sofa, [sx, sy] = toScreen(s.x, s.y);
   ctx.save(); ctx.translate(sx, sy); ctx.rotate(s.angle);
-  ctx.fillStyle = '#3f6fb5'; ctx.fillRect((-s.length / 2) * view.scale, (-s.depth / 2) * view.scale, s.length * view.scale, s.depth * view.scale);
-  ctx.fillStyle = '#2d5290'; ctx.fillRect((-s.length / 2) * view.scale, (-s.depth / 2) * view.scale, s.length * view.scale, 0.2 * view.scale);
+  const k = view.scale;
+  for (const poly of sofaParts(s)) {
+    ctx.beginPath();
+    poly.forEach((p, i) => (i ? ctx.lineTo(p[0] * k, p[1] * k) : ctx.moveTo(p[0] * k, p[1] * k)));
+    ctx.closePath(); ctx.fillStyle = '#3f6fb5'; ctx.fill();
+  }
+  ctx.strokeStyle = '#2d5290'; ctx.lineWidth = 0.2 * k; ctx.lineCap = 'butt';
+  for (const poly of sofaParts(s)) { // back edge of each section, stroked on the inside
+    const [a, b] = [poly[0], poly[1]];
+    const ex = b[0] - a[0], ey = b[1] - a[1], el = Math.hypot(ex, ey) || 1;
+    let nx = -ey / el, ny = ex / el;
+    const cx = poly.reduce((t, q) => t + q[0], 0) / poly.length, cy = poly.reduce((t, q) => t + q[1], 0) / poly.length;
+    if (nx * (cx - a[0]) + ny * (cy - a[1]) < 0) { nx = -nx; ny = -ny; }
+    const d = 0.1;
+    ctx.beginPath(); ctx.moveTo((a[0] + nx * d) * k, (a[1] + ny * d) * k); ctx.lineTo((b[0] + nx * d) * k, (b[1] + ny * d) * k); ctx.stroke();
+  }
   ctx.restore();
 
   if (hover) {

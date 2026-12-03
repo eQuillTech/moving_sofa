@@ -8,7 +8,9 @@ export type FloorKind = 'grass' | 'wood' | 'room';
 export interface LevelDef {
   name: string;
   hint: string;
-  sofa: { length: number; depth: number; x: number; y: number; angle: number };
+  /** Sofa start pose (angle in radians) and shape. `wing` and `bend` (degrees, 0..90)
+   *  bend the ends forward into a U shape. */
+  sofa: { length: number; depth: number; wing?: number; bend?: number; x: number; y: number; angle: number };
   /** Walkable region, a simple polygon. Any winding order. */
   outline: Pt[];
   /** Solid obstacles inside the outline (closed rooms, stairwells...), each a simple polygon.

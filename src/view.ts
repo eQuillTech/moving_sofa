@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Level, FloorKind, Pt } from './level';
 import type { Pose } from './physics';
+import { hasWings, bendRad } from './sofa';
 
 const TILT = THREE.MathUtils.degToRad(12);
 const FOV = 35;
@@ -158,22 +159,52 @@ export class View {
   }
 
   private buildSofa() {
-    const { length: L, depth: D } = this.level.sofa;
+    const shape = this.level.sofa;
+    const L = shape.length, D = shape.depth;
     const fabric = new THREE.MeshStandardMaterial({ color: 0x3f6fb5, roughness: 0.85 });
     const cushion = new THREE.MeshStandardMaterial({ color: 0x5a8bd1, roughness: 0.85 });
-    const add = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) => {
+    const add = (g: THREE.Object3D, w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) => {
       const m = new THREE.Mesh(new RoundedBoxGeometry(w, h, d, 3, 0.06), mat);
       m.position.set(x, y, z);
       m.castShadow = true; m.receiveShadow = true;
-      this.sofa.add(m);
+      g.add(m);
     };
     const backT = 0.2, armT = 0.18;
-    add(L, 0.3, D, 0, 0.15, 0, fabric);                                   // base
-    add(L, 0.55, backT, 0, 0.45, -(D / 2 - backT / 2), fabric);           // back (local -y side)
-    for (const s of [-1, 1]) add(armT, 0.42, D, s * (L / 2 - armT / 2), 0.36, 0, fabric); // arms
-    const seatW = (L - 2 * armT) / 2, seatD = D - backT;
-    for (const s of [-1, 1])
-      add(seatW - 0.03, 0.14, seatD - 0.03, s * seatW / 2, 0.37, backT / 2, cushion);
+
+    // One straight section, centered at the origin, back on the -z side.
+    const section = (len: number, armStart: boolean, armEnd: boolean, cushStart: number, cushEnd: number) => {
+      const g = new THREE.Group();
+      add(g, len, 0.3, D, 0, 0.15, 0, fabric);                          // base
+      add(g, len, 0.55, backT, 0, 0.45, -(D / 2 - backT / 2), fabric);  // back
+      if (armStart) add(g, armT, 0.42, D, -len / 2 + armT / 2, 0.36, 0, fabric);
+      if (armEnd) add(g, armT, 0.42, D, len / 2 - armT / 2, 0.36, 0, fabric);
+      const c0 = -len / 2 + (armStart ? armT : 0) + cushStart;
+      const c1 = len / 2 - (armEnd ? armT : 0) - cushEnd;
+      const n = Math.max(1, Math.round((c1 - c0) / 0.9));
+      const cw = (c1 - c0) / n;
+      if (cw > 0.1) for (let i = 0; i < n; i++)
+        add(g, cw - 0.03, 0.14, D - backT - 0.03, c0 + cw * (i + 0.5), 0.37, backT / 2, cushion);
+      return g;
+    };
+
+    if (!hasWings(shape)) {
+      this.sofa.add(section(L, true, true, 0, 0));
+      return;
+    }
+    // Wings hinge at the outer back corners and bend toward the seat side.
+    const inset = D * Math.sin(bendRad(shape)); // keep cushions from overlapping at the joint
+    this.sofa.add(section(L, false, false, inset, inset));
+    for (const side of [1, -1]) {
+      const pivot = new THREE.Group();
+      pivot.position.set((side * L) / 2, 0, -D / 2);
+      pivot.scale.x = side;                // mirror for the left wing
+      pivot.rotation.y = -side * bendRad(shape);
+      const w = shape.wing!;
+      const wing = section(w, false, true, 0, 0);
+      wing.position.set(w / 2, 0, D / 2);  // wing frame: origin at its outer back corner
+      pivot.add(wing);
+      this.sofa.add(pivot);
+    }
   }
 
   setPose(p: Pose) {
