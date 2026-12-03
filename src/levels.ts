@@ -5,6 +5,11 @@ import level3 from '../levels/level3.json';
 
 // Add new level files here, in play order.
 export const levelDefs: LevelDef[] = [level1, level2, level3] as unknown as LevelDef[];
-export const levels: Level[] = levelDefs.map(buildLevel);
+/** Problems found while building levels; broken levels are skipped, not fatal. */
+export const levelProblems: string[] = [];
+export const levels: Level[] = levelDefs.flatMap(def => {
+  try { return [buildLevel(def)]; }
+  catch (e) { levelProblems.push((e as Error).message); return []; }
+});
 
 export const DRAFT_KEY = 'moving-sofa:draft';

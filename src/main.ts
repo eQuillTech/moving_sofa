@@ -1,4 +1,4 @@
-import { levels as builtIn, DRAFT_KEY } from './levels';
+import { levels as builtIn, levelProblems, DRAFT_KEY } from './levels';
 import { buildLevel, type Level } from './level';
 import { SofaWorld } from './physics';
 import { View } from './view';
@@ -164,6 +164,7 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
+if (levelProblems.length) showError('Some levels were skipped:', new Error(levelProblems.join('\n')));
 load(0);
 $('zoom').textContent = view.zoom === 'fit' ? 'Follow' : 'Show all';
 requestAnimationFrame(frame);

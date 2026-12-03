@@ -100,6 +100,9 @@ export function pointInPoly(pt: Pt, poly: Pt[]): boolean {
 }
 
 export function buildLevel(def: LevelDef): Level {
+  for (const key of ['outline', 'sofa', 'goal'] as const) {
+    if (!def[key]) throw new Error(`Level "${def.name ?? '(unnamed)'}" is missing "${key}".`);
+  }
   const walls = [
     ...wallQuads(def.outline),
     // Hole walls grow into the hole, away from the walkable area.
