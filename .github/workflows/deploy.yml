@@ -31,6 +31,6 @@ jobs:
           server: ${{ secrets.FTP_SERVER }}
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
-          protocol: ftps               # use "ftp" only if your host has no FTPS
+          protocol: ftp               # use "ftp" only if your host has no FTPS
           local-dir: ./dist-game/
           server-dir: ${{ secrets.FTP_DIR }}   # e.g. /public_html/sofa/  (must end with a slash)
