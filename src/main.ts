@@ -2,6 +2,7 @@ import { levels as builtIn, levelProblems, DRAFT_KEY } from './levels';
 import { buildLevel, type Level } from './level';
 import { SofaWorld } from './physics';
 import { View } from './view';
+import { levelScore, maxScore } from './score';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('scene');
@@ -30,9 +31,12 @@ let sim!: SofaWorld;
 let view!: View;
 let startTime = 0;
 let finishedAt: number | null = null;
+let elapsed = 0;       // seconds spent on the current level (Reset does not restart it)
+let total = 0;         // sum of the scores of completed levels
 
-function load(idx: number) {
+function load(idx: number, keepClock = false) {
   levelIdx = idx;
+  if (!keepClock) elapsed = 0;
   const level = levels[idx];
   sim = new SofaWorld(level);
   if (!view) {
@@ -72,7 +76,7 @@ function updateKeySpin() {
 }
 window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
-  if (k === 'r') load(levelIdx);
+  if (k === 'r') load(levelIdx, true);
   else if (k === 'z') toggleZoom();
   else { keys.add(k); updateKeySpin(); }
 });
@@ -132,10 +136,20 @@ function toggleZoom() {
   $('zoom').textContent = view.zoom === 'fit' ? 'Follow' : 'Show all';
 }
 $('zoom').addEventListener('click', toggleZoom);
-$('reset').addEventListener('click', () => load(levelIdx));
-$('again').addEventListener('click', () => load(levelIdx));
-$('next').addEventListener('click', () => load((levelIdx + 1) % levels.length));
+$('reset').addEventListener('click', () => load(levelIdx, true));
+$('next').addEventListener('click', () => {
+  if (levelIdx >= levels.length - 1) { total = 0; load(0); } // game over: play again from the start
+  else load(levelIdx + 1);
+});
 window.addEventListener('resize', () => view.resize());
+
+// ---- score readout -----------------------------------------------------
+let lastStats = '';
+function updateStats(level: Level) {
+  const live = Math.round(levelScore(level, elapsed));
+  const text = `Score ${total}<br>This level ${sim.won ? '✓' : live} · ${Math.floor(elapsed)} s`;
+  if (text !== lastStats) { $('stats').innerHTML = text; lastStats = text; }
+}
 
 // ---- main loop ---------------------------------------------------------
 let last = performance.now();
@@ -151,14 +165,25 @@ function frame(now: number) {
     const first = grabId !== null ? pointers.get(grabId) : undefined;
     if (first) sim.setTarget(view.screenToWorld(first.x, first.y));
 
+    if (!sim.won) elapsed += Math.min(dt, 1); // ignore long gaps, e.g. a hidden tab
     sim.update(dt);
     view.setPose(sim.pose());
 
+    const level = levels[levelIdx];
     if (sim.won && finishedAt === null) {
       finishedAt = now;
-      $('time').textContent = `${((now - startTime) / 1000).toFixed(1)} s`;
+      const points = Math.round(levelScore(level, elapsed));
+      total += points;
+      const last = levelIdx >= levels.length - 1;
+      $('winTitle').textContent = last ? 'All levels complete! 🎉' : 'Sofa delivered! 🛋️';
+      $('time').textContent = `${elapsed.toFixed(1)} s`;
+      $('lvlScore').textContent = String(points);
+      $('lvlMax').textContent = `of ${maxScore(level)}`;
+      $('totalScore').textContent = String(total);
+      $('next').textContent = last ? 'Play again' : 'Next level';
       $('win').classList.remove('hidden');
     }
+    updateStats(level);
   }
   view.render(dt, sim.won);
   requestAnimationFrame(frame);

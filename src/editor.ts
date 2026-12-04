@@ -61,7 +61,7 @@ function formatJson(d: LevelDef): string {
   "outline": ${pts(d.outline)},
   "holes": [${(d.holes ?? []).map(h => '\n    ' + pts(h)).join(',')}${d.holes?.length ? '\n  ' : ''}],
   "zones": [\n${zones}\n  ],
-  "goal": ${JSON.stringify(d.goal)}
+  "goal": ${JSON.stringify(d.goal)}${d.par_time_s != null ? `,\n  "par_time_s": ${d.par_time_s}` : ''}${d.best_score != null ? `,\n  "best_score": ${d.best_score}` : ''}
 }
 `;
 }
@@ -70,6 +70,8 @@ function syncFields() {
   $<HTMLInputElement>('hint').value = def.hint;
   $<HTMLInputElement>('sl').value = String(def.sofa.length);
   $<HTMLInputElement>('sd').value = String(def.sofa.depth);
+  $<HTMLInputElement>('par').value = def.par_time_s != null ? String(def.par_time_s) : '';
+  $<HTMLInputElement>('best').value = def.best_score != null ? String(def.best_score) : '';
   $<HTMLInputElement>('sw').value = String(def.sofa.wing ?? 0);
   $<HTMLInputElement>('sb').value = String(def.sofa.bend ?? 0);
   $<HTMLInputElement>('sa').value = String(Math.round((def.sofa.angle * 180) / Math.PI));
@@ -230,6 +232,9 @@ bind('name', v => (def.name = v));
 bind('hint', v => (def.hint = v));
 bind('sl', v => (def.sofa.length = Math.max(0.3, parseFloat(v) || def.sofa.length)));
 bind('sd', v => (def.sofa.depth = Math.max(0.2, parseFloat(v) || def.sofa.depth)));
+const optNumber = (v: string) => (v.trim() === '' || !(parseFloat(v) > 0) ? undefined : parseFloat(v));
+bind('par', v => { const n = optNumber(v); if (n === undefined) delete def.par_time_s; else def.par_time_s = n; });
+bind('best', v => { const n = optNumber(v); if (n === undefined) delete def.best_score; else def.best_score = n; });
 bind('sw', v => (def.sofa.wing = Math.max(0, parseFloat(v) || 0)));
 bind('sb', v => (def.sofa.bend = Math.min(MAX_BEND, Math.max(0, parseFloat(v) || 0))));
 bind('sa', v => (def.sofa.angle = ((parseFloat(v) || 0) * Math.PI) / 180));

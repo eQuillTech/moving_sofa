@@ -37,6 +37,9 @@ A level file holds:
 - `sofa`: `length`, `depth`, start `x`, `y`, and `angle` in radians. Optional `wing` (end length) and
   `bend` (degrees, 0–90) fold the ends forward into a U shape.
 - `goal`: a rectangle (`x1`, `y1`, `x2`, `y2`). Every corner of the sofa must end up inside it.
+- `par_time_s` and `best_score` (optional): scoring. A level is worth `best_score` if finished within
+  `par_time_s` seconds, then `best_score * exp(-(t - par_time_s) / par_time_s)`. The game total is the sum
+  over completed levels. Defaults are 60 s and 500 points.
 
 A level that is missing `outline`, `sofa` or `goal` is skipped, and the game shows which one.
 

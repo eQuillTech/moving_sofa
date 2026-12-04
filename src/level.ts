@@ -19,6 +19,10 @@ export interface LevelDef {
   /** Optional floor coloring (drawn over the default wood floor). */
   zones?: { kind: FloorKind; poly: Pt[] }[];
   goal: Rect;
+  /** Seconds the author took. Full score up to this time, then the score decays with this time constant. */
+  par_time_s?: number;
+  /** Maximum score for the level, earned at or under the par time. */
+  best_score?: number;
 }
 
 export interface Level extends LevelDef {
