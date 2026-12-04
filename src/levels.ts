@@ -2,9 +2,10 @@ import { buildLevel, type Level, type LevelDef } from './level';
 import level1 from '../levels/level1.json';
 import level2 from '../levels/level2.json';
 import level3 from '../levels/level3.json';
+import level4 from '../levels/level4.json';
 
 // Add new level files here, in play order.
-export const levelDefs: LevelDef[] = [level1, level2, level3] as unknown as LevelDef[];
+export const levelDefs: LevelDef[] = [level1, level2, level3, level4] as unknown as LevelDef[];
 /** Problems found while building levels; broken levels are skipped, not fatal. */
 export const levelProblems: string[] = [];
 export const levels: Level[] = levelDefs.flatMap(def => {

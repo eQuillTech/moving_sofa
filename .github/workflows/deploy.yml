@@ -1,9 +1,11 @@
 name: Deploy to equilltech.com/sofa
 
 on:
-  push:
-    branches: [main]
-  workflow_dispatch: # lets you run it by hand from the Actions tab
+  # Automatic deploys are OFF while the FTP login problem is sorted out.
+  # To turn them back on, uncomment the next two lines.
+  # push:
+  #   branches: [main]
+  workflow_dispatch: # run it by hand from the Actions tab
 
 concurrency:
   group: deploy
@@ -17,7 +19,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       - run: npm ci
