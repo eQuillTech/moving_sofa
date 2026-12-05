@@ -44,7 +44,7 @@ const MODELS: Record<ItemType, () => THREE.Group> = {
       const y = i * (H - t) / 4 + t / 2;
       g.add(box(s.w - 2 * t, t, s.d, 0, y, 0, wood));
       if (i < 4) for (let j = 0; j < 6; j++) {
-        const bh = 0.22 + ((i * 7 + j * 3) % 5) * 0.03;
+        const bh = 0.14 + ((i * 7 + j * 3) % 5) * 0.02; // stays below the next shelf board (gap is 0.26)
         g.add(box(0.07, bh, s.d - 0.1, -s.w / 2 + 0.12 + j * 0.15, y + t / 2 + bh / 2, 0.02, std(colors[(i + j) % colors.length], 0.7)));
       }
     }
@@ -195,14 +195,16 @@ export class View {
   private buildGoal(): THREE.MeshBasicMaterial {
     const g = this.level.goal;
     const c = document.createElement('canvas');
-    c.width = 512; c.height = Math.round(512 * (g.y2 - g.y1) / (g.x2 - g.x1));
+    // Same line weight and dash length in meters for every goal size (matches the look of level 2's goal).
+    const PX = 218; // canvas pixels per meter
+    c.width = Math.round((g.x2 - g.x1) * PX); c.height = Math.round((g.y2 - g.y1) * PX);
     const ctx = c.getContext('2d')!;
     ctx.fillStyle = 'rgba(80, 220, 140, 0.28)';
     ctx.fillRect(0, 0, c.width, c.height);
     ctx.strokeStyle = 'rgba(30, 160, 90, 1)';
-    ctx.lineWidth = 8;
-    ctx.setLineDash([26, 18]);
-    ctx.strokeRect(8, 8, c.width - 16, c.height - 16);
+    ctx.lineWidth = 16;
+    ctx.setLineDash([52, 36]);
+    ctx.strokeRect(16, 16, c.width - 32, c.height - 32);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false });
