@@ -1,6 +1,7 @@
 // Pure planck.js simulation: no DOM or rendering, so it can run headless.
-import { World, Vec2, Box, PolygonShape, MouseJoint, Body } from 'planck';
+import { World, Vec2, PolygonShape, CircleShape, MouseJoint, Body } from 'planck';
 import type { Level } from './level';
+import { ITEM_SPECS, itemsOf } from './items';
 import { nearSofa, sofaParts, sofaVertices } from './sofa';
 
 const STEP = 1 / 120;
@@ -17,6 +18,8 @@ export class SofaWorld {
   private inGoal = 0;
   private spinCmd = 0;
   won = false;
+  /** Indices (into level.items) of penalty items the sofa has touched. */
+  readonly bumped = new Set<number>();
 
   constructor(readonly level: Level) {
     this.world = new World({ gravity: new Vec2(0, 0) });
@@ -30,6 +33,16 @@ export class SofaWorld {
       });
     }
 
+    // Furniture: static and solid. Only the sofa is ever grabbed, so items can't be dragged.
+    itemsOf(level).forEach((it, i) => {
+      const spec = ITEM_SPECS[it.type];
+      const body = this.world.createBody({ type: 'static', position: new Vec2(it.x, it.y), angle: it.angle ?? 0, userData: i });
+      const shape = spec.shape === 'circle'
+        ? new CircleShape(spec.r)
+        : new PolygonShape([new Vec2(-spec.w / 2, -spec.d / 2), new Vec2(spec.w / 2, -spec.d / 2), new Vec2(spec.w / 2, spec.d / 2), new Vec2(-spec.w / 2, spec.d / 2)]);
+      body.createFixture({ shape, friction: 0.2 });
+    });
+
     const s = level.sofa;
     // Top-down view: strong damping stands in for floor friction.
     this.sofa = this.world.createBody({
@@ -40,6 +53,12 @@ export class SofaWorld {
       angularDamping: 10,
       bullet: true,
     });
+    this.world.on('begin-contact', contact => {
+      const a = contact.getFixtureA().getBody(), b = contact.getFixtureB().getBody();
+      const other = a === this.sofa ? b : b === this.sofa ? a : null;
+      const idx = other?.getUserData();
+      if (typeof idx === 'number' && ITEM_SPECS[itemsOf(level)[idx].type].penalty > 0 && !this.won) this.bumped.add(idx);
+    });
     for (const poly of sofaParts(s)) {
       this.sofa.createFixture({
         shape: new PolygonShape(poly.map(([x, y]) => new Vec2(x, y))),
@@ -48,6 +67,13 @@ export class SofaWorld {
         restitution: 0,
       });
     }
+  }
+
+  /** Points lost so far to bumped items. */
+  get penalty(): number {
+    let sum = 0;
+    for (const i of this.bumped) sum += ITEM_SPECS[itemsOf(this.level)[i].type].penalty;
+    return sum;
   }
 
   pose(): Pose {

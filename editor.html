@@ -32,6 +32,7 @@
         <button data-mode="outline">Outline</button>
         <button data-mode="sofa">Sofa</button>
         <button data-mode="goal">Goal</button>
+        <button data-mode="items">Items</button>
       </div>
       <small id="modeHelp"></small>
       <div class="row">
@@ -48,6 +49,11 @@
       <div class="row">
         <label>Grid snap <select id="snap"><option>0.05</option><option selected>0.1</option><option>0.25</option><option>0.5</option><option>1</option></select></label>
         <label>Load level <select id="load"></select></label>
+      </div>
+      <div class="row">
+        <label>Item type <select id="itemType"></select></label>
+        <label>Item angle ° <input id="ia" type="number" step="15" /></label>
+        <button id="delItem">Delete item</button>
       </div>
       <label>Name <input id="name" /></label>
       <label>Hint <input id="hint" /></label>

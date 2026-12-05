@@ -1,6 +1,8 @@
 // A level is authored as a floor outline (the area the sofa may occupy), in
 // meters, x right, y down. Walls are generated outward from the outline.
 
+import { isItemType, type ItemDef } from './items';
+
 export type Pt = [number, number];
 export interface Rect { x1: number; y1: number; x2: number; y2: number }
 export type FloorKind = 'grass' | 'wood' | 'room';
@@ -19,6 +21,8 @@ export interface LevelDef {
   /** Optional floor coloring (drawn over the default wood floor). */
   zones?: { kind: FloorKind; poly: Pt[] }[];
   goal: Rect;
+  /** Furniture: solid obstacles; some (the lamp) cost points when the sofa bumps them. */
+  items?: ItemDef[];
   /** Seconds the author took. Full score up to this time, then the score decays with this time constant. */
   par_time_s?: number;
   /** Maximum score for the level, earned at or under the par time. */
@@ -106,6 +110,9 @@ export function pointInPoly(pt: Pt, poly: Pt[]): boolean {
 export function buildLevel(def: LevelDef): Level {
   for (const key of ['outline', 'sofa', 'goal'] as const) {
     if (!def[key]) throw new Error(`Level "${def.name ?? '(unnamed)'}" is missing "${key}".`);
+  }
+  for (const it of def.items ?? []) {
+    if (!isItemType(it.type)) throw new Error(`Level "${def.name ?? '(unnamed)'}" has an item with unknown type "${String(it.type)}".`);
   }
   const walls = [
     ...wallQuads(def.outline),

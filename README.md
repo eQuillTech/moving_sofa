@@ -37,6 +37,10 @@ A level file holds:
 - `sofa`: `length`, `depth`, start `x`, `y`, and `angle` in radians. Optional `wing` (end length) and
   `bend` (degrees, 0–90) fold the ends forward into a U shape.
 - `goal`: a rectangle (`x1`, `y1`, `x2`, `y2`). Every corner of the sofa must end up inside it.
+- `items` (optional): furniture, `{ "type": "lamp" | "shelf" | "chair", "x", "y", "angle" }`, with as many copies as you
+  like. Items are solid and can't be dragged. Bumping a lamp costs 50 points (once per lamp), which is taken off the
+  level score and turns the lamp red. Shelves and chairs are plain obstacles. Sizes, penalties and labels live in
+  `ITEM_SPECS` in `src/items.ts`. Add the **Items** mode in the editor to place them.
 - `par_time_s` and `best_score` (optional): scoring. A level is worth `best_score` if finished within
   `par_time_s` seconds, then `best_score * exp(-(t - par_time_s) / par_time_s)`. The game total is the sum
   over completed levels. Defaults are 60 s and 500 points.
@@ -57,5 +61,6 @@ but it only runs by hand.
 
 - `src/physics.ts`: planck.js simulation, with no DOM code, so it runs headless (`npm run sim` plays level 1).
 - `src/level.ts`: level format, wall generation and validation.
+- `src/items.ts`: furniture types, footprints and bump penalties.
 - `src/sofa.ts`: sofa shape shared by physics, the 3D view and the editor.
 - `src/view.ts`: Three.js scene. `src/main.ts`: input and game loop. `src/editor.ts`: level editor.

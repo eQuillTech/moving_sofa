@@ -3,11 +3,63 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { Level, FloorKind, Pt } from './level';
 import type { Pose } from './physics';
 import { hasWings, bendRad } from './sofa';
+import { ITEM_SPECS, itemsOf, type ItemType } from './items';
 
 const TILT = THREE.MathUtils.degToRad(12);
 const FOV = 35;
 const WALL_H = 0.8;
 const FLOOR_COLOR: Record<FloorKind, number> = { grass: 0x7fb069, wood: 0xc99a62, room: 0xe6d3b3 };
+
+// Models are built around the footprint center, on the floor, "front" toward +z.
+const std = (color: number, roughness = 0.8) => new THREE.MeshStandardMaterial({ color, roughness });
+const box = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) => {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  return m;
+};
+const cyl = (rTop: number, rBot: number, h: number, y: number, mat: THREE.Material, open = false) => {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, 24, 1, open), mat);
+  m.position.y = y;
+  return m;
+};
+
+const MODELS: Record<ItemType, () => THREE.Group> = {
+  lamp() {
+    const g = new THREE.Group(), r = (ITEM_SPECS.lamp as { r: number }).r;
+    const metal = std(0x44484f, 0.5);
+    g.add(cyl(r * 0.9, r * 0.9, 0.04, 0.02, metal));
+    g.add(cyl(0.02, 0.02, 1.45, 0.76, metal));
+    const shade = new THREE.MeshStandardMaterial({ color: 0xf5e6b8, roughness: 0.9, side: THREE.DoubleSide, emissive: 0x3a3010 });
+    g.add(cyl(r * 0.7, r, 0.3, 1.5, shade, true));
+    return g;
+  },
+  shelf() {
+    const g = new THREE.Group(), s = ITEM_SPECS.shelf as { w: number; d: number };
+    const wood = std(0x7a5232), H = 1.4, t = 0.04;
+    g.add(box(t, H, s.d, -s.w / 2 + t / 2, H / 2, 0, wood));
+    g.add(box(t, H, s.d, s.w / 2 - t / 2, H / 2, 0, wood));
+    g.add(box(s.w, H, 0.02, 0, H / 2, -s.d / 2 + 0.01, std(0x5c3d24)));
+    const colors = [0xb33a3a, 0x3a6fb3, 0x3ab36a, 0xd9a93a, 0x8a4fb3];
+    for (let i = 0; i < 5; i++) {
+      const y = i * (H - t) / 4 + t / 2;
+      g.add(box(s.w - 2 * t, t, s.d, 0, y, 0, wood));
+      if (i < 4) for (let j = 0; j < 6; j++) {
+        const bh = 0.22 + ((i * 7 + j * 3) % 5) * 0.03;
+        g.add(box(0.07, bh, s.d - 0.1, -s.w / 2 + 0.12 + j * 0.15, y + t / 2 + bh / 2, 0.02, std(colors[(i + j) % colors.length], 0.7)));
+      }
+    }
+    return g;
+  },
+  chair() {
+    const g = new THREE.Group(), s = ITEM_SPECS.chair as { w: number; d: number };
+    const wood = std(0x9a6b3f), seat = std(0xb85c4a, 0.85);
+    g.add(box(s.w, 0.06, s.d, 0, 0.45, 0, seat));
+    g.add(box(s.w, 0.5, 0.05, 0, 0.73, -s.d / 2 + 0.025, wood));
+    for (const sx of [-1, 1]) for (const sz of [-1, 1])
+      g.add(box(0.05, 0.42, 0.05, sx * (s.w / 2 - 0.035), 0.21, sz * (s.d / 2 - 0.035), wood));
+    return g;
+  },
+};
 
 export type ZoomMode = 'fit' | 'follow';
 
@@ -19,6 +71,8 @@ export class View {
   private levelGroup = new THREE.Group(); // everything specific to the current level
   private sun!: THREE.DirectionalLight;
   private goalMat!: THREE.MeshBasicMaterial;
+  private itemGroups: THREE.Group[] = [];
+  private flagged = new Set<number>(); // penalty items already shown as bumped
   private center = new THREE.Vector2();
   private dist = 20;
   private raycaster = new THREE.Raycaster();
@@ -62,6 +116,7 @@ export class View {
     this.placeSun();
     this.buildLevel();
     this.goalMat = this.buildGoal();
+    this.buildItems();
     this.sofa = new THREE.Group();
     this.buildSofa();
     this.levelGroup.add(this.sofa);
@@ -156,6 +211,31 @@ export class View {
     m.position.set((g.x1 + g.x2) / 2, 0.015, (g.y1 + g.y2) / 2);
     this.levelGroup.add(m);
     return mat;
+  }
+
+  private buildItems() {
+    this.itemGroups = []; this.flagged.clear();
+    itemsOf(this.level).forEach(it => {
+      const g = MODELS[it.type]();
+      g.position.set(it.x, 0, it.y);
+      g.rotation.y = -(it.angle ?? 0);
+      g.traverse(o => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      this.levelGroup.add(g);
+      this.itemGroups.push(g);
+    });
+  }
+
+  /** Tint penalty items red once the sofa has bumped them. */
+  markBumped(bumped: ReadonlySet<number>) {
+    if (bumped.size === this.flagged.size) return;
+    for (const i of bumped) {
+      if (this.flagged.has(i) || !this.itemGroups[i]) continue;
+      this.flagged.add(i);
+      this.itemGroups[i].traverse(o => {
+        const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+        if (m?.emissive) m.emissive.set(0xd02020);
+      });
+    }
   }
 
   private buildSofa() {
@@ -264,13 +344,14 @@ export class View {
     return { x: hit.x, y: hit.z };
   }
 
-  render(dt: number, won: boolean) {
+  render(dt: number, won: boolean, bumped: ReadonlySet<number> = new Set()) {
     this.t += dt;
     const t = this.target();
     const a = 1 - Math.exp(-5 * dt);
     this.center.lerp(t.c, a);
     this.dist += (t.d - this.dist) * a;
     this.placeCamera();
+    this.markBumped(bumped);
     this.goalMat.opacity = won ? 1 : 0.75 + 0.25 * Math.sin(this.t * 3);
     this.renderer.render(this.scene, this.camera);
   }

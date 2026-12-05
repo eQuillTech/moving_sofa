@@ -146,8 +146,9 @@ window.addEventListener('resize', () => view.resize());
 // ---- score readout -----------------------------------------------------
 let lastStats = '';
 function updateStats(level: Level) {
-  const live = Math.round(levelScore(level, elapsed));
-  const text = `Score ${total}<br>This level ${sim.won ? '✓' : live} · ${Math.floor(elapsed)} s`;
+  const live = Math.round(levelScore(level, elapsed, sim.penalty));
+  const text = `Score ${total}<br>This level ${sim.won ? '✓' : live} · ${Math.floor(elapsed)} s`
+    + (sim.penalty ? `<br><span class="bump">Bumped −${sim.penalty}</span>` : '');
   if (text !== lastStats) { $('stats').innerHTML = text; lastStats = text; }
 }
 
@@ -172,11 +173,13 @@ function frame(now: number) {
     const level = levels[levelIdx];
     if (sim.won && finishedAt === null) {
       finishedAt = now;
-      const points = Math.round(levelScore(level, elapsed));
+      const points = Math.round(levelScore(level, elapsed, sim.penalty));
       total += points;
       const last = levelIdx >= levels.length - 1;
       $('winTitle').textContent = last ? 'All levels complete! 🎉' : 'Sofa delivered! 🛋️';
       $('time').textContent = `${elapsed.toFixed(1)} s`;
+      $('bumpRow').classList.toggle('hidden', sim.penalty === 0);
+      $('bumpText').textContent = `−${sim.penalty}`;
       $('lvlScore').textContent = String(points);
       $('lvlMax').textContent = `of ${maxScore(level)}`;
       $('totalScore').textContent = String(total);
@@ -185,7 +188,7 @@ function frame(now: number) {
     }
     updateStats(level);
   }
-  view.render(dt, sim.won);
+  view.render(dt, sim.won, sim.bumped);
   requestAnimationFrame(frame);
 }
 

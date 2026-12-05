@@ -1,21 +1,24 @@
 import { buildLevel, validateOutline, type LevelDef, type Pt } from './level';
 import { levelDefs, DRAFT_KEY } from './levels';
 import { sofaParts, MAX_BEND } from './sofa';
+import { ITEM_SPECS, ITEM_TYPES, itemOutline, onItem, validateItems, type ItemType } from './items';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const cv = $<HTMLCanvasElement>('cv');
 const ctx = cv.getContext('2d')!;
 
-type Mode = 'outline' | 'sofa' | 'goal';
+type Mode = 'outline' | 'sofa' | 'goal' | 'items';
 const HELP: Record<Mode, string> = {
   outline: 'Click to add a point to the selected shape (on its edge it inserts there). Drag any point to move it. Double-click or Delete removes a point. Holes are solid blocks the sofa must go around.',
   sofa: 'Click or drag to place the sofa start. Edit size and angle in the fields.',
+  items: 'Pick a type, then click empty floor to place one (copies are fine). Drag an item to move it; set its angle in the field. Delete removes the selected item. Items are solid; the lamp costs points when bumped.',
   goal: 'Drag to draw the goal rectangle. Every corner of the sofa must end up inside it.',
 };
 
 const normalize = (d: LevelDef): LevelDef => {
   d.holes = (d.holes ?? []).map(h => h.slice());
   d.zones = d.zones ?? [];
+  d.items = d.items ?? [];
   return d;
 };
 let def: LevelDef = normalize(structuredClone(levelDefs[0]));
@@ -28,8 +31,10 @@ try {
 let mode: Mode = 'outline';
 const history: string[] = [];
 let view = { cx: 3, cy: 4, scale: 40 }; // world center, pixels per meter
-let drag: { kind: 'vertex'; k: number; i: number } | { kind: 'sofa' } | { kind: 'goal'; a: Pt } | { kind: 'pan'; x: number; y: number } | null = null;
+let drag: { kind: 'vertex'; k: number; i: number } | { kind: 'sofa' } | { kind: 'item'; i: number } | { kind: 'goal'; a: Pt } | { kind: 'pan'; x: number; y: number } | null = null;
 let hover: Pt | null = null;
+let badItems = new Set<number>(); // items with a validation problem, drawn in red
+let selItem = -1; // selected item index, or -1
 
 const polys = (): Pt[][] => [def.outline, ...(def.holes ?? []), ...(def.zones ?? []).map(z => z.poly)];
 const holeCount = () => def.holes?.length ?? 0;
@@ -54,6 +59,7 @@ function save() {
 function formatJson(d: LevelDef): string {
   const pts = (p: Pt[]) => '[' + p.map(q => `[${q[0]}, ${q[1]}]`).join(', ') + ']';
   const zones = (d.zones ?? []).map(z => `    { "kind": "${z.kind}", "poly": ${pts(z.poly)} }`).join(',\n');
+  const items = (d.items ?? []).map(it => `    ${JSON.stringify(it)}`).join(',\n');
   return `{
   "name": ${JSON.stringify(d.name)},
   "hint": ${JSON.stringify(d.hint)},
@@ -61,7 +67,7 @@ function formatJson(d: LevelDef): string {
   "outline": ${pts(d.outline)},
   "holes": [${(d.holes ?? []).map(h => '\n    ' + pts(h)).join(',')}${d.holes?.length ? '\n  ' : ''}],
   "zones": [\n${zones}\n  ],
-  "goal": ${JSON.stringify(d.goal)}${d.par_time_s != null ? `,\n  "par_time_s": ${d.par_time_s}` : ''}${d.best_score != null ? `,\n  "best_score": ${d.best_score}` : ''}
+  "goal": ${JSON.stringify(d.goal)}${d.items?.length ? `,\n  "items": [\n${items}\n  ]` : ''}${d.par_time_s != null ? `,\n  "par_time_s": ${d.par_time_s}` : ''}${d.best_score != null ? `,\n  "best_score": ${d.best_score}` : ''}
 }
 `;
 }
@@ -84,9 +90,13 @@ function syncFields() {
   $('kindRow').style.display = zone ? '' : 'none';
   if (zone) $<HTMLSelectElement>('zoneKind').value = zone.kind;
   $<HTMLButtonElement>('delShape').disabled = active === 0;
-  const issues = validateOutline(def.outline, def.holes);
+  $<HTMLButtonElement>('delItem').disabled = selItem < 0;
+  $<HTMLInputElement>('ia').disabled = selItem < 0;
+  $<HTMLInputElement>('ia').value = selItem >= 0 ? String(Math.round(((def.items![selItem].angle ?? 0) * 180) / Math.PI)) : '';
+  badItems = new Set();
+  const issues = [...validateOutline(def.outline, def.holes), ...validateItems(def, badItems)];
   const st = $('status');
-  st.textContent = issues.length ? '⚠ ' + issues.slice(0, 2).join(' ') : `OK — ${def.outline.length} points, ${holeCount()} holes, ${def.zones?.length ?? 0} zones`;
+  st.textContent = issues.length ? '⚠ ' + issues.slice(0, 2).join(' ') : `OK — ${def.outline.length} points, ${holeCount()} holes, ${def.zones?.length ?? 0} zones, ${def.items?.length ?? 0} items`;
   st.className = issues.length ? '' : 'ok';
   document.querySelectorAll<HTMLButtonElement>('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   $('modeHelp').textContent = HELP[mode];
@@ -143,6 +153,13 @@ cv.addEventListener('pointerdown', e => {
     poly.splice(at, 0, w);
     drag = { kind: 'vertex', k: active, i: at };
     save();
+  } else if (mode === 'items') {
+    const hit = def.items!.findIndex(it => onItem(it, raw, 4 / view.scale));
+    pushHistory();
+    if (hit >= 0) selItem = hit;
+    else { def.items!.push({ type: $<HTMLSelectElement>('itemType').value as ItemType, x: w[0], y: w[1], angle: 0 }); selItem = def.items!.length - 1; }
+    drag = { kind: 'item', i: selItem };
+    save();
   } else if (mode === 'sofa') {
     pushHistory(); drag = { kind: 'sofa' };
     def.sofa.x = w[0]; def.sofa.y = w[1]; save();
@@ -159,6 +176,7 @@ cv.addEventListener('pointermove', e => {
     view.cx -= ((e.clientX - drag.x) * k) / view.scale; view.cy -= ((e.clientY - drag.y) * k) / view.scale;
     drag = { kind: 'pan', x: e.clientX, y: e.clientY };
   } else if (drag?.kind === 'vertex') { polys()[drag.k][drag.i] = w; save(); return; }
+  else if (drag?.kind === 'item') { const it = def.items![drag.i]; it.x = w[0]; it.y = w[1]; save(); return; }
   else if (drag?.kind === 'sofa') { def.sofa.x = w[0]; def.sofa.y = w[1]; save(); return; }
   else if (drag?.kind === 'goal') {
     def.goal = { x1: Math.min(drag.a[0], w[0]), y1: Math.min(drag.a[1], w[1]), x2: Math.max(drag.a[0], w[0]), y2: Math.max(drag.a[1], w[1]) };
@@ -183,13 +201,18 @@ cv.addEventListener('wheel', e => {
   draw();
 }, { passive: false });
 
+function deleteItem() {
+  if (selItem < 0) return;
+  pushHistory(); def.items!.splice(selItem, 1); selItem = -1; save();
+}
 function undo() {
   const prev = history.pop();
-  if (prev) { def = normalize(JSON.parse(prev)); save(); }
+  if (prev) { def = normalize(JSON.parse(prev)); selItem = Math.min(selItem, def.items!.length - 1); save(); }
 }
 window.addEventListener('keydown', e => {
   if ((e.target as HTMLElement).matches('input, textarea, select')) return;
   if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); undo(); }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && mode === 'items') deleteItem();
   else if ((e.key === 'Delete' || e.key === 'Backspace') && mode === 'outline' && hover) {
     const v = nearestVertex(hover);
     if (v) removeVertex(v);
@@ -197,7 +220,13 @@ window.addEventListener('keydown', e => {
 });
 
 document.querySelectorAll<HTMLButtonElement>('#modes button').forEach(b =>
-  b.addEventListener('click', () => { mode = b.dataset.mode as Mode; syncFields(); }));
+  b.addEventListener('click', () => { mode = b.dataset.mode as Mode; syncFields(); draw(); }));
+$('delItem').addEventListener('click', deleteItem);
+$('itemType').innerHTML = ITEM_TYPES.map(t => `<option value="${t}">${ITEM_SPECS[t].label}${ITEM_SPECS[t].penalty ? ` (−${ITEM_SPECS[t].penalty} if bumped)` : ''}</option>`).join('');
+$('ia').addEventListener('change', e => {
+  if (selItem < 0) return;
+  pushHistory(); def.items![selItem].angle = ((parseFloat((e.target as HTMLInputElement).value) || 0) * Math.PI) / 180; save();
+});
 $('undo').addEventListener('click', undo);
 $('target').addEventListener('change', e => { active = +(e.target as HTMLSelectElement).value; mode = 'outline'; syncFields(); draw(); });
 $('addHole').addEventListener('click', () => {
@@ -242,7 +271,7 @@ $('json').addEventListener('change', e => {
   try {
     const next = JSON.parse((e.target as HTMLTextAreaElement).value) as LevelDef;
     if (!Array.isArray(next.outline) || !next.sofa || !next.goal) throw new Error('missing outline, sofa or goal');
-    pushHistory(); def = normalize(next); $('status').textContent = ''; save();
+    pushHistory(); def = normalize(next); selItem = -1; $('status').textContent = ''; save();
   } catch (err) {
     $('status').className = ''; $('status').textContent = '⚠ JSON: ' + (err as Error).message;
   }
@@ -260,7 +289,7 @@ const loadSel = $<HTMLSelectElement>('load');
 loadSel.innerHTML = '<option value="">—</option>' + levelDefs.map((l, i) => `<option value="${i}">${l.name}</option>`).join('');
 loadSel.addEventListener('change', () => {
   if (loadSel.value === '') return;
-  pushHistory(); def = normalize(structuredClone(levelDefs[+loadSel.value])); active = 0; loadSel.value = ''; save();
+  pushHistory(); def = normalize(structuredClone(levelDefs[+loadSel.value])); active = 0; selItem = -1; loadSel.value = ''; save();
 });
 
 // ---- drawing -----------------------------------------------------------
@@ -316,6 +345,19 @@ function draw() {
   const g = def.goal, [gx, gy] = toScreen(g.x1, g.y1), [gx2, gy2] = toScreen(g.x2, g.y2);
   ctx.fillStyle = 'rgba(80,220,140,.3)'; ctx.fillRect(gx, gy, gx2 - gx, gy2 - gy);
   ctx.setLineDash([8, 6]); ctx.strokeStyle = '#1ea05a'; ctx.lineWidth = 2; ctx.strokeRect(gx, gy, gx2 - gx, gy2 - gy); ctx.setLineDash([]);
+
+  // items
+  (def.items ?? []).forEach((it, i) => {
+    const out = itemOutline(it);
+    ctx.beginPath(); path(out);
+    const penalty = ITEM_SPECS[it.type]?.penalty;
+    ctx.fillStyle = badItems.has(i) ? '#e5534b' : penalty ? '#e8c35a' : '#8a6a4a'; ctx.fill();
+    ctx.lineWidth = i === selItem ? 3 : 1.5; ctx.strokeStyle = i === selItem ? '#4a7bd0' : '#222'; ctx.stroke();
+    if (it.type !== 'lamp') { // front marker: a short line toward +y of the item
+      const a = it.angle ?? 0, [cx, cy] = toScreen(it.x, it.y), len = 0.15 * view.scale;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx - Math.sin(a) * len, cy + Math.cos(a) * len); ctx.strokeStyle = '#222'; ctx.stroke();
+    }
+  });
 
   // sofa
   const s = def.sofa, [sx, sy] = toScreen(s.x, s.y);
