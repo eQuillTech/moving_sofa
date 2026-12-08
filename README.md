@@ -19,6 +19,8 @@ npm run dev          # open the printed URL (the Network URL works on phones)
 
 Controls: drag the sofa to pull it; rotate with the ⟲/⟳ buttons, Q/E or arrow keys,
 the mouse wheel, or a two-finger twist. R resets, Z toggles zoom. Tap anywhere to hide the hint.
+Tap a staircase to look at the floor it leads to (tap stairs there to look further); tap anywhere else or press
+Esc to go back. The sofa can't be moved while looking.
 Add `?lite` to the address for old graphics hardware (no shadows or antialiasing).
 
 ## Add a level

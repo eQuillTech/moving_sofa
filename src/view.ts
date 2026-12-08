@@ -86,6 +86,10 @@ export class View {
   zoom: ZoomMode = 'fit';
 
   private level!: Level;
+  /** Staircase meshes, for tap-to-peek: which staircase, drawn on which floor. */
+  private stairPicks: { obj: THREE.Object3D; index: number; floor: number }[] = [];
+  /** While peeking at another floor, the camera follows this plan point instead of the sofa. */
+  focusOverride: { x: number; y: number } | null = null;
 
   constructor(private canvas: HTMLCanvasElement, level: Level) {
     // "?lite" is for old GPUs: no antialiasing, no shadows, 1x pixel ratio.
@@ -124,8 +128,13 @@ export class View {
     this.floorGroups = level.floorList.map(() => new THREE.Group());
     this.levelGroup.add(...this.floorGroups);
     for (const f of level.floorList) this.buildFloor(f);
-    (level.stairs ?? []).forEach(st => {
-      for (const f of [st.from, st.to]) this.floorGroups[f].add(this.buildStairs(st, f));
+    this.stairPicks = [];
+    (level.stairs ?? []).forEach((st, index) => {
+      for (const f of [st.from, st.to]) {
+        const obj = this.buildStairs(st, f);
+        this.floorGroups[f].add(obj);
+        this.stairPicks.push({ obj, index, floor: f });
+      }
     });
     this.goalMat = this.buildGoal();
     this.buildItems();
@@ -403,9 +412,10 @@ export class View {
     const minDim = Math.min(window.innerWidth, window.innerHeight) < 700 ? 8 : 11;
     const vh = aspect >= 1 ? minDim : minDim / aspect;
     const vw = vh * aspect;
+    const f = this.focusOverride ?? this.focus;
     const c = new THREE.Vector2(
-      THREE.MathUtils.clamp(this.focus.x, b.x1 + vw / 2, Math.max(b.x1 + vw / 2, b.x2 - vw / 2)),
-      THREE.MathUtils.clamp(this.focus.y, b.y1 + vh / 2, Math.max(b.y1 + vh / 2, b.y2 - vh / 2)),
+      THREE.MathUtils.clamp(f.x, b.x1 + vw / 2, Math.max(b.x1 + vw / 2, b.x2 - vw / 2)),
+      THREE.MathUtils.clamp(f.y, b.y1 + vh / 2, Math.max(b.y1 + vh / 2, b.y2 - vh / 2)),
     );
     return { c, d: vh / k };
   }
@@ -422,6 +432,23 @@ export class View {
     this.center.copy(t.c); this.dist = t.d;
     this.placeCamera();
   }
+
+  /** Index of the staircase drawn under a screen point on the floor being shown, or -1. */
+  pickStair(clientX: number, clientY: number): number {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const shown = this.stairPicks.filter(p => p.floor === this.floor);
+    const hit = this.raycaster.intersectObjects(shown.map(p => p.obj), true)[0];
+    if (!hit) return -1;
+    for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) {
+      const p = shown.find(q => q.obj === o);
+      if (p) return p.index;
+    }
+    return -1;
+  }
+
+  set sofaVisible(v: boolean) { this.sofa.visible = v; }
 
   /** Project a screen point onto the horizontal plane at the given height. */
   screenToWorld(clientX: number, clientY: number, height = this.pickHeight): { x: number; y: number } {

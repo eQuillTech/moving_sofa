@@ -3,6 +3,7 @@ import { buildLevel, type Level } from './level';
 import { SofaWorld } from './physics';
 import { View } from './view';
 import { levelScore, maxScore } from './score';
+import { fromStair } from './stairs';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>('scene');
@@ -59,6 +60,7 @@ function load(idx: number, keepClock = false) {
   finishedAt = null;
   pointers.clear();
   grabId = null;
+  setPeek(null);
 }
 
 // ---- input -------------------------------------------------------------
@@ -67,6 +69,8 @@ let grabId: number | null = null;
 let twistPrev: number | null = null;
 let twistPending = 0;   // radians accumulated from gestures/wheel since last frame
 let buttonSpin = 0;     // rad/s from keys / on-screen buttons
+/** A press that didn't grab the sofa: if it ends quickly without moving, it's a tap (for peeking). */
+let tapStart: { id: number; x: number; y: number; t: number } | null = null;
 const SPIN = 1.6;
 
 const keys = new Set<string>();
@@ -77,6 +81,7 @@ function updateKeySpin() {
 window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === 'r') load(levelIdx, true);
+  else if (k === 'escape') setPeek(null);
   else if (k === 'z') toggleZoom();
   else { keys.add(k); updateKeySpin(); }
 });
@@ -92,15 +97,16 @@ canvas.addEventListener('pointerdown', e => {
   $('info').classList.add('hidden'); // tapping anywhere dismisses the hint
   canvas.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (grabId === null) {
-    if (sim.grab(view.screenToWorld(e.clientX, e.clientY))) grabId = e.pointerId;
-  }
+  // While peeking at another floor the sofa can't be grabbed; a tap goes back.
+  if (grabId === null && peek === null && sim.grab(view.screenToWorld(e.clientX, e.clientY))) grabId = e.pointerId;
+  tapStart = grabId !== e.pointerId && pointers.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() } : null;
   twistPrev = pairAngle();
 });
 canvas.addEventListener('pointermove', e => {
   const p = pointers.get(e.pointerId);
   if (!p) return;
   p.x = e.clientX; p.y = e.clientY;
+  if (tapStart?.id === e.pointerId && Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) > 12) tapStart = null;
   const ang = pairAngle();
   if (ang !== null && twistPrev !== null) {
     let d = ang - twistPrev;
@@ -113,6 +119,8 @@ canvas.addEventListener('pointermove', e => {
 function endPointer(e: PointerEvent) {
   pointers.delete(e.pointerId);
   if (e.pointerId === grabId) { sim.release(); grabId = null; }
+  if (tapStart?.id === e.pointerId && e.type === 'pointerup' && performance.now() - tapStart.t < 500) onTap(e.clientX, e.clientY);
+  tapStart = null;
   twistPrev = pairAngle();
 }
 canvas.addEventListener('pointerup', endPointer);
@@ -154,6 +162,28 @@ function switchFloor(floor: number) {
   fadeTimer = window.setTimeout(() => fade.classList.remove('on'), 120);
 }
 
+// ---- peeking at the floor a staircase leads to ---------------------------
+/** Floor shown instead of the sofa's floor, or null. */
+let peek: number | null = null;
+function setPeek(floor: number | null, focus: { x: number; y: number } | null = null) {
+  peek = floor;
+  if (view) view.focusOverride = floor === null ? null : focus;
+  const el = $('peek');
+  el.classList.toggle('hidden', floor === null);
+  if (floor !== null) el.textContent = `👁 Looking at ${levels[levelIdx].floorList[floor].name} · tap to go back`;
+}
+/** Tapping a staircase shows the floor at its other end; tapping anything else while peeking goes back. */
+function onTap(x: number, y: number) {
+  const level = levels[levelIdx];
+  const i = view.pickStair(x, y);
+  if (i < 0) { setPeek(null); return; }
+  const st = level.stairs![i];
+  const other = st.from === view.floor ? st.to : st.from;
+  if (other === sim.floor) { setPeek(null); return; }
+  const [fx, fy] = fromStair(st, other === st.to ? st.length : 0, 0); // camera on the stairs' end on that floor
+  setPeek(other, { x: fx, y: fy });
+}
+
 // ---- score readout -----------------------------------------------------
 let lastStats = '';
 function updateStats(level: Level) {
@@ -180,8 +210,10 @@ function frame(now: number) {
 
     if (!sim.won) elapsed += Math.min(dt, 1); // ignore long gaps, e.g. a hidden tab
     sim.update(dt);
-    if (sim.floor !== view.floor) switchFloor(sim.floor);
+    const shown = peek ?? sim.floor;
+    if (shown !== view.floor) switchFloor(shown);
     view.setPose(sim.pose(), sim.elevation());
+    view.sofaVisible = peek === null || sim.stair >= 0; // off the stairs, the sofa isn't on the floor being peeked at
 
     const level = levels[levelIdx];
     if (sim.won && finishedAt === null) {

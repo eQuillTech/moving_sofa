@@ -34,6 +34,8 @@
     #err { position: fixed; left: 12px; right: 12px; top: 80px; margin: 0; padding: 12px; background: #5a1d1d; border-radius: 10px; white-space: pre-wrap; font-size: 12px; z-index: 10; }
     #fade { position: fixed; inset: 0; background: #2b2f36; opacity: 0; pointer-events: none; transition: opacity .12s; }
     #fade.on { opacity: .6; transition: none; }
+    #peek { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 84px);
+      font-size: 13px; pointer-events: none; white-space: nowrap; }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -46,6 +48,7 @@
     <div class="row"><a id="edit" class="btn hidden" href="editor.html">Editor</a><button id="zoom">Follow</button><button id="reset">Reset</button></div>
   </div>
   <div id="stats" class="card"></div>
+  <div id="peek" class="card hidden"></div>
   <div class="hud bottom">
     <div class="row"><button id="rotL" aria-label="Rotate left">⟲</button><button id="rotR" aria-label="Rotate right">⟳</button></div>
   </div>
