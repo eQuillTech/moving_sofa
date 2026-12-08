@@ -20,7 +20,11 @@
     .row { display: flex; gap: 6px; flex-wrap: wrap; } .row > * { flex: 1; }
     textarea { height: 220px; font-family: ui-monospace, monospace; font-size: 11px; resize: vertical; }
     #status { min-height: 1.4em; color: #f0b060; } #status.ok { color: #7fd69a; }
-    #stairBox { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid #4a505c; border-radius: 6px; }
+    #modes { gap: 4px; } #modes button { padding: 6px 4px; }
+    .panel { display: flex; flex-direction: column; gap: 8px; }
+    .panel[hidden] { display: none; }
+    .row > .narrow { flex: 0 0 90px; }
+    h2 { font-size: 12px; margin: 6px 0 0; text-transform: uppercase; letter-spacing: .05em; opacity: .6; }
     small { opacity: .7; line-height: 1.4; }
   </style>
 </head>
@@ -35,41 +39,64 @@
         <button data-mode="goal">Goal</button>
         <button data-mode="items">Items</button>
         <button data-mode="stairs">Stairs</button>
+        <button data-mode="level">Level</button>
       </div>
       <small id="modeHelp"></small>
       <div class="row">
         <label>Floor <select id="floor"></select></label>
+        <label class="narrow">Grid snap <select id="snap"><option>0.05</option><option selected>0.1</option><option>0.25</option><option>0.5</option><option>1</option></select></label>
       </div>
-      <div class="row">
-        <label>Floor name <input id="floorName" /></label>
-        <label>Storey <input id="floorLevel" type="number" step="1" title="0 = main floor, 1 = upstairs, -1 = downstairs" /></label>
-      </div>
-      <div class="row">
-        <button id="addFloor">+ Floor</button>
-        <button id="delFloor">Delete floor</button>
-      </div>
-      <small id="floorInfo"></small>
-      <div class="row">
-        <label>Editing <select id="target"></select></label>
-      </div>
-      <div class="row">
-        <button id="addHole">+ Hole</button>
-        <button id="addZone">+ Floor zone</button>
-        <button id="delShape">Delete shape</button>
-      </div>
-      <label id="kindRow">Floor type of this zone
-        <select id="zoneKind"><option value="wood">wood</option><option value="room">room (cream)</option><option value="grass">grass</option></select>
-      </label>
-      <div class="row">
-        <label>Grid snap <select id="snap"><option>0.05</option><option selected>0.1</option><option>0.25</option><option>0.5</option><option>1</option></select></label>
-        <label>Load level <select id="load"></select></label>
-      </div>
-      <div class="row">
-        <label>Item type <select id="itemType"></select></label>
-        <label>Item angle ° <input id="ia" type="number" step="15" /></label>
-        <button id="delItem">Delete item</button>
-      </div>
-      <div id="stairBox">
+
+      <section class="panel" data-panel="outline">
+        <div class="row">
+          <label>Editing <select id="target"></select></label>
+        </div>
+        <div class="row">
+          <button id="addHole">+ Hole</button>
+          <button id="addZone">+ Floor zone</button>
+          <button id="delShape">Delete shape</button>
+        </div>
+        <label id="kindRow">Floor type of this zone
+          <select id="zoneKind"><option value="wood">wood</option><option value="room">room (cream)</option><option value="grass">grass</option></select>
+        </label>
+        <h2>This floor</h2>
+        <div class="row">
+          <label>Floor name <input id="floorName" /></label>
+          <label class="narrow">Storey <input id="floorLevel" type="number" step="1" title="0 = main floor, 1 = upstairs, -1 = downstairs" /></label>
+        </div>
+        <div class="row">
+          <button id="addFloor">+ Floor</button>
+          <button id="delFloor">Delete floor</button>
+        </div>
+      </section>
+
+      <section class="panel" data-panel="sofa">
+        <div class="row">
+          <label>Length <input id="sl" type="number" step="0.05" min="0.3" /></label>
+          <label>Depth <input id="sd" type="number" step="0.05" min="0.2" /></label>
+          <label>Angle ° <input id="sa" type="number" step="5" /></label>
+        </div>
+        <div class="row">
+          <label>Wing length <input id="sw" type="number" step="0.05" min="0" /></label>
+          <label>Bend ° (0–90) <input id="sb" type="number" step="5" min="0" max="90" /></label>
+        </div>
+      </section>
+
+      <section class="panel" data-panel="sofa goal stairs">
+        <small id="floorInfo"></small>
+      </section>
+
+      <section class="panel" data-panel="items">
+        <div class="row">
+          <label>Item type <select id="itemType"></select></label>
+        </div>
+        <div class="row">
+          <label>Angle ° <input id="ia" type="number" step="15" /></label>
+          <button id="delItem">Delete item</button>
+        </div>
+      </section>
+
+      <section class="panel" data-panel="stairs">
         <small id="stairHead"></small>
         <div class="row">
           <label>From floor <select id="stFrom"></select></label>
@@ -83,32 +110,28 @@
         <div class="row">
           <button id="delStair">Delete stairs</button>
         </div>
-      </div>
-      <label>Name <input id="name" /></label>
-      <label>Hint <input id="hint" /></label>
-      <div class="row">
-        <label>Sofa length <input id="sl" type="number" step="0.05" min="0.3" /></label>
-        <label>Sofa depth <input id="sd" type="number" step="0.05" min="0.2" /></label>
-        <label>Angle ° <input id="sa" type="number" step="5" /></label>
-      </div>
-      <div class="row">
-        <label>Wing length <input id="sw" type="number" step="0.05" min="0" /></label>
-        <label>Bend ° (0–90) <input id="sb" type="number" step="5" min="0" max="90" /></label>
-      </div>
-      <div class="row">
-        <label>Par time (s) <input id="par" type="number" step="0.5" min="0" /></label>
-        <label>Best score <input id="best" type="number" step="50" min="0" /></label>
-      </div>
+      </section>
+
+      <section class="panel" data-panel="level">
+        <label>Name <input id="name" /></label>
+        <label>Hint <input id="hint" /></label>
+        <div class="row">
+          <label>Par time (s) <input id="par" type="number" step="0.5" min="0" /></label>
+          <label>Best score <input id="best" type="number" step="50" min="0" /></label>
+        </div>
+        <label>Load level <select id="load"></select></label>
+        <label>JSON (edit, then click away to apply)
+          <textarea id="json" spellcheck="false"></textarea>
+        </label>
+        <small>Save a level: copy the JSON into a new file in <code>levels/</code> and add it to <code>src/levels.ts</code>.</small>
+      </section>
+
       <div id="status"></div>
       <div class="row">
         <button id="play" class="primary">Play ▶</button>
         <button id="undo">Undo</button>
         <button id="copy">Copy JSON</button>
       </div>
-      <label>JSON (edit, then click away to apply)
-        <textarea id="json" spellcheck="false"></textarea>
-      </label>
-      <small>Save a level: copy the JSON into a new file in <code>levels/</code> and add it to <code>src/levels.ts</code>.</small>
     </aside>
   </div>
   <script type="module" src="/src/editor.ts"></script>

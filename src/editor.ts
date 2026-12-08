@@ -8,12 +8,13 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const cv = $<HTMLCanvasElement>('cv');
 const ctx = cv.getContext('2d')!;
 
-type Mode = 'outline' | 'sofa' | 'goal' | 'items' | 'stairs';
+type Mode = 'outline' | 'sofa' | 'goal' | 'items' | 'stairs' | 'level';
 const HELP: Record<Mode, string> = {
   outline: 'Click to add a point to the selected shape (on its edge it inserts there). Drag any point to move it. Double-click or Delete removes a point. Holes are solid blocks the sofa must go around.',
   sofa: 'Click or drag to place the sofa start on the floor being edited. Edit size and angle in the fields.',
   items: 'Pick a type, then click empty floor to place one (copies are fine). Drag an item to move it; set its angle in the field. Delete removes the selected item. Items are solid; the lamp costs points when bumped.',
   stairs: 'Click empty floor to add stairs going from this floor to the "To floor". Drag stairs to move them; drag the round handle at either end to stretch and turn them (15° steps). The far end must sit inside the other floor\'s outline (dashed). Delete removes the selected stairs.',
+  level: 'Name, hint and scoring for the whole level, plus loading a level and its JSON. (Right-drag pans and the wheel zooms in every tab.)',
   goal: 'Drag to draw the goal rectangle on the floor being edited. Every corner of the sofa must end up inside it.',
 };
 
@@ -136,6 +137,7 @@ function syncFields() {
   st.className = issues.length ? '' : 'ok';
   document.querySelectorAll<HTMLButtonElement>('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   $('modeHelp').textContent = HELP[mode];
+  document.querySelectorAll<HTMLElement>('.panel').forEach(el => { el.hidden = !el.dataset.panel!.split(' ').includes(mode); });
 }
 
 /** The floor a new staircase leads to: the chosen one, else the floor whose storey is nearest above (or below). */
@@ -151,7 +153,6 @@ function defaultStairTo(): number {
 }
 const stairsHere = () => (def.stairs ?? []).map((st, i) => ({ st, i })).filter(({ st }) => st.from === curFloor || st.to === curFloor);
 function syncStairFields() {
-  $('stairBox').style.display = mode === 'stairs' ? '' : 'none';
   const st = selStair >= 0 ? def.stairs?.[selStair] : undefined;
   if (!st) selStair = -1;
   const opts = Array.from({ length: floorCount() }, (_, k) => `<option value="${k}">${k}: ${floorName(k)}</option>`).join('');
@@ -269,7 +270,7 @@ cv.addEventListener('pointerdown', e => {
   } else if (mode === 'sofa') {
     pushHistory(); drag = { kind: 'sofa' };
     def.sofa.x = w[0]; def.sofa.y = w[1]; setFloor(def.sofa); save();
-  } else {
+  } else if (mode === 'goal') {
     pushHistory(); drag = { kind: 'goal', a: w };
   }
 });
