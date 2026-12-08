@@ -1,5 +1,5 @@
 import { validateOutline, validateStairs, wallQuads, WALL_THICKNESS, type FloorDef, type LevelDef, type Pt } from './level';
-import { stairCorners, fromStair } from './stairs';
+import { stairCorners, fromStair, inStair, type StairDef } from './stairs';
 import { levelDefs, DRAFT_KEY } from './levels';
 import { sofaParts, MAX_BEND } from './sofa';
 import { ITEM_SPECS, ITEM_TYPES, itemOutline, onItem, validateItems, type ItemType } from './items';
@@ -8,11 +8,12 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const cv = $<HTMLCanvasElement>('cv');
 const ctx = cv.getContext('2d')!;
 
-type Mode = 'outline' | 'sofa' | 'goal' | 'items';
+type Mode = 'outline' | 'sofa' | 'goal' | 'items' | 'stairs';
 const HELP: Record<Mode, string> = {
   outline: 'Click to add a point to the selected shape (on its edge it inserts there). Drag any point to move it. Double-click or Delete removes a point. Holes are solid blocks the sofa must go around.',
   sofa: 'Click or drag to place the sofa start on the floor being edited. Edit size and angle in the fields.',
   items: 'Pick a type, then click empty floor to place one (copies are fine). Drag an item to move it; set its angle in the field. Delete removes the selected item. Items are solid; the lamp costs points when bumped.',
+  stairs: 'Click empty floor to add stairs going from this floor to the "To floor". Drag stairs to move them; drag the round handle at either end to stretch and turn them (15° steps). The far end must sit inside the other floor\'s outline (dashed). Delete removes the selected stairs.',
   goal: 'Drag to draw the goal rectangle on the floor being edited. Every corner of the sofa must end up inside it.',
 };
 
@@ -35,10 +36,14 @@ try {
 let mode: Mode = 'outline';
 const history: string[] = [];
 let view = { cx: 3, cy: 4, scale: 40 }; // world center, pixels per meter
-let drag: { kind: 'vertex'; k: number; i: number } | { kind: 'sofa' } | { kind: 'item'; i: number } | { kind: 'goal'; a: Pt } | { kind: 'pan'; x: number; y: number } | null = null;
+let drag: { kind: 'vertex'; k: number; i: number } | { kind: 'sofa' } | { kind: 'item'; i: number } | { kind: 'goal'; a: Pt } | { kind: 'stair'; i: number; dx: number; dy: number } | { kind: 'stairEnd'; i: number; end: 0 | 1 } | { kind: 'pan'; x: number; y: number } | null = null;
 let hover: Pt | null = null;
 let badItems = new Set<number>(); // items with a validation problem, drawn in red
 let selItem = -1; // selected item index, or -1
+let selStair = -1; // selected index into def.stairs, or -1
+let badStairs = new Set<number>();
+/** Settings for the next stairs placed when none is selected. `to` = -1 picks the nearest other floor. */
+const newStair = { to: -1, length: 4, width: 1.2, angle: 0 };
 
 type FloorShapes = Pick<FloorDef, 'outline' | 'holes' | 'zones' | 'items'>;
 /** The shapes of the floor being edited: the level itself for the main floor, else one of def.floors. */
@@ -116,19 +121,75 @@ function syncFields() {
   $<HTMLInputElement>('floorLevel').disabled = curFloor === 0;
   $<HTMLButtonElement>('delFloor').disabled = curFloor === 0;
   $('floorInfo').textContent = `Sofa starts on ${floorName(def.sofa.floor ?? 0)}; goal is on ${floorName(def.goal.floor ?? 0)}.`;
+  syncStairFields();
   badItems = new Set();
+  badStairs = new Set();
   const issues = [
     ...validateOutline(F().outline, F().holes),
     ...validateItems({
       ...F(), goal: onThisFloor(def.goal.floor) ? def.goal : undefined, sofa: onThisFloor(def.sofa.floor) ? def.sofa : undefined,
     }, badItems),
-    ...validateStairs(def),
+    ...validateStairs(def, badStairs),
   ];
   const st = $('status');
   st.textContent = issues.length ? '⚠ ' + issues.slice(0, 2).join(' ') : `OK — ${F().outline.length} points, ${holeCount()} holes, ${F().zones?.length ?? 0} zones, ${F().items?.length ?? 0} items`;
   st.className = issues.length ? '' : 'ok';
   document.querySelectorAll<HTMLButtonElement>('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   $('modeHelp').textContent = HELP[mode];
+}
+
+/** The floor a new staircase leads to: the chosen one, else the floor whose storey is nearest above (or below). */
+function defaultStairTo(): number {
+  if (newStair.to >= 0 && newStair.to < floorCount() && newStair.to !== curFloor) return newStair.to;
+  let best = -1, bd = Infinity;
+  for (let k = 0; k < floorCount(); k++) {
+    if (k === curFloor) continue;
+    const d = floorLevel(k) - floorLevel(curFloor), score = Math.abs(d) + (d < 0 ? 0.5 : 0);
+    if (score < bd) { bd = score; best = k; }
+  }
+  return best;
+}
+const stairsHere = () => (def.stairs ?? []).map((st, i) => ({ st, i })).filter(({ st }) => st.from === curFloor || st.to === curFloor);
+function syncStairFields() {
+  $('stairBox').style.display = mode === 'stairs' ? '' : 'none';
+  const st = selStair >= 0 ? def.stairs?.[selStair] : undefined;
+  if (!st) selStair = -1;
+  const opts = Array.from({ length: floorCount() }, (_, k) => `<option value="${k}">${k}: ${floorName(k)}</option>`).join('');
+  const from = $<HTMLSelectElement>('stFrom'), to = $<HTMLSelectElement>('stTo');
+  from.innerHTML = opts; to.innerHTML = opts;
+  from.value = String(st ? st.from : curFloor); from.disabled = !st;
+  to.value = String(st ? st.to : defaultStairTo());
+  const g = st ?? newStair;
+  $<HTMLInputElement>('stLen').value = String(g.length);
+  $<HTMLInputElement>('stWid').value = String(g.width);
+  $<HTMLInputElement>('stAng').value = String(Math.round((g.angle * 180) / Math.PI));
+  $<HTMLButtonElement>('delStair').disabled = !st;
+  $('stairHead').textContent = floorCount() < 2
+    ? 'Add a second floor first (+ Floor), then place stairs that lead to it.'
+    : st ? `Editing stairs ${selStair + 1}: ${floorName(st.from)} → ${floorName(st.to)}.` : 'No stairs selected: these settings apply to the next stairs you place.';
+}
+/** End handle (0 = start, 1 = far end) of a stair touching this floor near plan point w. */
+function nearestStairEnd(w: Pt): { i: number; end: 0 | 1 } | null {
+  let best: { i: number; end: 0 | 1 } | null = null, bd = (9 * (window.devicePixelRatio || 1)) / view.scale;
+  for (const { st, i } of stairsHere()) for (const end of [0, 1] as const) {
+    const p = fromStair(st, end * st.length, 0), d = Math.hypot(p[0] - w[0], p[1] - w[1]);
+    if (d < bd) { bd = d; best = { i, end }; }
+  }
+  return best;
+}
+/** Move one end of a staircase to w, keeping the other end fixed. The angle snaps to 15°. */
+function dragStairEnd(st: StairDef, end: 0 | 1, w: Pt) {
+  const fixed = fromStair(st, end ? 0 : st.length, 0);
+  const dx = w[0] - fixed[0], dy = w[1] - fixed[1];
+  const step = Math.PI / 12;
+  let a = Math.round(Math.atan2(dy, dx) / step) * step;
+  if (!end) a += Math.PI; // dragging the start: the stair runs from w toward the fixed end
+  a = Math.atan2(Math.sin(a), Math.cos(a));
+  const len = Math.max(0.5, r2(snap(Math.hypot(dx, dy))));
+  const sgn = end ? 1 : -1;
+  st.angle = r2(a); st.length = len;
+  st.x = r2(fixed[0] + (sgn * Math.cos(a) * len) / 2);
+  st.y = r2(fixed[1] + (sgn * Math.sin(a) * len) / 2);
 }
 
 // ---- coordinate helpers ------------------------------------------------
@@ -189,6 +250,22 @@ cv.addEventListener('pointerdown', e => {
     else { F().items!.push({ type: $<HTMLSelectElement>('itemType').value as ItemType, x: w[0], y: w[1], angle: 0 }); selItem = F().items!.length - 1; }
     drag = { kind: 'item', i: selItem };
     save();
+  } else if (mode === 'stairs') {
+    const end = nearestStairEnd(raw);
+    if (end) { pushHistory(); selStair = end.i; drag = { kind: 'stairEnd', ...end }; save(); return; }
+    const hit = stairsHere().reverse().find(({ st }) => inStair(st, { x: raw[0], y: raw[1] }));
+    if (hit) {
+      pushHistory(); selStair = hit.i;
+      drag = { kind: 'stair', i: hit.i, dx: hit.st.x - w[0], dy: hit.st.y - w[1] }; save(); return;
+    }
+    if (selStair >= 0) { selStair = -1; syncFields(); draw(); return; } // first click on empty floor just deselects
+    const to = defaultStairTo();
+    if (to < 0) { $('status').className = ''; $('status').textContent = '⚠ Add a second floor first (+ Floor), then place stairs.'; return; }
+    pushHistory();
+    (def.stairs ??= []).push({ from: curFloor, to, x: w[0], y: w[1], length: newStair.length, width: newStair.width, angle: newStair.angle });
+    selStair = def.stairs.length - 1;
+    drag = { kind: 'stair', i: selStair, dx: 0, dy: 0 };
+    save();
   } else if (mode === 'sofa') {
     pushHistory(); drag = { kind: 'sofa' };
     def.sofa.x = w[0]; def.sofa.y = w[1]; setFloor(def.sofa); save();
@@ -206,6 +283,8 @@ cv.addEventListener('pointermove', e => {
     drag = { kind: 'pan', x: e.clientX, y: e.clientY };
   } else if (drag?.kind === 'vertex') { polys()[drag.k][drag.i] = w; save(); return; }
   else if (drag?.kind === 'item') { const it = F().items![drag.i]; it.x = w[0]; it.y = w[1]; save(); return; }
+  else if (drag?.kind === 'stair') { const st = def.stairs![drag.i]; st.x = r2(w[0] + drag.dx); st.y = r2(w[1] + drag.dy); save(); return; }
+  else if (drag?.kind === 'stairEnd') { dragStairEnd(def.stairs![drag.i], drag.end, raw); save(); return; }
   else if (drag?.kind === 'sofa') { def.sofa.x = w[0]; def.sofa.y = w[1]; save(); return; }
   else if (drag?.kind === 'goal') {
     def.goal = { ...def.goal, floor: curFloor || undefined, x1: Math.min(drag.a[0], w[0]), y1: Math.min(drag.a[1], w[1]), x2: Math.max(drag.a[0], w[0]), y2: Math.max(drag.a[1], w[1]) };
@@ -230,6 +309,10 @@ cv.addEventListener('wheel', e => {
   draw();
 }, { passive: false });
 
+function deleteStair() {
+  if (selStair < 0) return;
+  pushHistory(); def.stairs!.splice(selStair, 1); selStair = -1; save();
+}
 function deleteItem() {
   if (selItem < 0) return;
   pushHistory(); F().items!.splice(selItem, 1); selItem = -1; save();
@@ -240,6 +323,7 @@ function undo() {
     def = normalize(JSON.parse(prev));
     curFloor = Math.min(curFloor, floorCount() - 1);
     selItem = Math.min(selItem, F().items!.length - 1);
+    selStair = Math.min(selStair, (def.stairs?.length ?? 0) - 1);
     save();
   }
 }
@@ -247,6 +331,7 @@ window.addEventListener('keydown', e => {
   if ((e.target as HTMLElement).matches('input, textarea, select')) return;
   if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); undo(); }
   else if ((e.key === 'Delete' || e.key === 'Backspace') && mode === 'items') deleteItem();
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && mode === 'stairs') deleteStair();
   else if ((e.key === 'Delete' || e.key === 'Backspace') && mode === 'outline' && hover) {
     const v = nearestVertex(hover);
     if (v) removeVertex(v);
@@ -256,7 +341,7 @@ window.addEventListener('keydown', e => {
 document.querySelectorAll<HTMLButtonElement>('#modes button').forEach(b =>
   b.addEventListener('click', () => { mode = b.dataset.mode as Mode; syncFields(); draw(); }));
 $('floor').addEventListener('change', e => {
-  curFloor = +(e.target as HTMLSelectElement).value; active = 0; selItem = -1; syncFields(); draw();
+  curFloor = +(e.target as HTMLSelectElement).value; active = 0; selItem = -1; selStair = -1; syncFields(); draw();
 });
 $('addFloor').addEventListener('click', () => {
   pushHistory();
@@ -266,7 +351,7 @@ $('addFloor').addEventListener('click', () => {
     name: `Floor ${def.floors.length + 1}`, level: top + 1,
     outline: [[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]], holes: [], zones: [], items: [],
   });
-  curFloor = def.floors.length; active = 0; selItem = -1; mode = 'outline'; save();
+  curFloor = def.floors.length; active = 0; selItem = -1; selStair = -1; mode = 'outline'; save();
 });
 $('delFloor').addEventListener('click', () => {
   const k = curFloor;
@@ -281,7 +366,7 @@ $('delFloor').addEventListener('click', () => {
     const f = o.floor ?? 0;
     if (f === k) delete o.floor; else if (f > k) o.floor = f - 1;
   }
-  curFloor = 0; active = 0; selItem = -1; save();
+  curFloor = 0; active = 0; selItem = -1; selStair = -1; save();
 });
 $('floorName').addEventListener('change', e => {
   pushHistory();
@@ -295,6 +380,24 @@ $('floorLevel').addEventListener('change', e => {
   pushHistory(); def.floors![curFloor - 1].level = Math.round(parseFloat((e.target as HTMLInputElement).value) || 1); save();
 });
 $('delItem').addEventListener('click', deleteItem);
+$('delStair').addEventListener('click', deleteStair);
+/** Apply a stairs field to the selected stairs, or to the settings for the next one. */
+function stairField(id: string, apply: (g: { length: number; width: number; angle: number; to?: number; from?: number }, v: string) => void) {
+  $(id).addEventListener('change', e => {
+    const v = (e.target as HTMLInputElement).value;
+    if (selStair >= 0) {
+      pushHistory(); apply(def.stairs![selStair], v);
+      const st = def.stairs![selStair];
+      if (st.from !== curFloor && st.to !== curFloor) selStair = -1; // moved off this floor
+      save();
+    } else { apply(newStair, v); syncFields(); draw(); }
+  });
+}
+stairField('stFrom', (g, v) => { g.from = +v; });
+stairField('stTo', (g, v) => { g.to = +v; });
+stairField('stLen', (g, v) => { g.length = Math.max(0.5, parseFloat(v) || g.length); });
+stairField('stWid', (g, v) => { g.width = Math.max(0.5, parseFloat(v) || g.width); });
+stairField('stAng', (g, v) => { g.angle = r2(((parseFloat(v) || 0) * Math.PI) / 180); });
 $('itemType').innerHTML = ITEM_TYPES.map(t => `<option value="${t}">${ITEM_SPECS[t].label}${ITEM_SPECS[t].penalty ? ` (−${ITEM_SPECS[t].penalty} if bumped)` : ''}</option>`).join('');
 $('ia').addEventListener('change', e => {
   if (selItem < 0) return;
@@ -344,7 +447,7 @@ $('json').addEventListener('change', e => {
   try {
     const next = JSON.parse((e.target as HTMLTextAreaElement).value) as LevelDef;
     if (!Array.isArray(next.outline) || !next.sofa || !next.goal) throw new Error('missing outline, sofa or goal');
-    pushHistory(); def = normalize(next); curFloor = Math.min(curFloor, floorCount() - 1); selItem = -1; $('status').textContent = ''; save();
+    pushHistory(); def = normalize(next); curFloor = Math.min(curFloor, floorCount() - 1); selItem = -1; selStair = -1; $('status').textContent = ''; save();
   } catch (err) {
     $('status').className = ''; $('status').textContent = '⚠ JSON: ' + (err as Error).message;
   }
@@ -362,7 +465,7 @@ const loadSel = $<HTMLSelectElement>('load');
 loadSel.innerHTML = '<option value="">—</option>' + levelDefs.map((l, i) => `<option value="${i}">${l.name}</option>`).join('');
 loadSel.addEventListener('change', () => {
   if (loadSel.value === '') return;
-  pushHistory(); def = normalize(structuredClone(levelDefs[+loadSel.value])); curFloor = 0; active = 0; selItem = -1; loadSel.value = ''; save();
+  pushHistory(); def = normalize(structuredClone(levelDefs[+loadSel.value])); curFloor = 0; active = 0; selItem = -1; selStair = -1; loadSel.value = ''; save();
 });
 
 // ---- drawing -----------------------------------------------------------
@@ -425,12 +528,13 @@ function draw() {
     });
   });
 
-  // stairs that reach this floor (not yet editable here: edit "stairs" in the JSON)
+  // stairs that reach this floor
   ctx.save();
-  for (const st of (def.stairs ?? []).filter(st => st.from === curFloor || st.to === curFloor)) {
+  for (const { st, i } of stairsHere()) {
     ctx.beginPath(); path(stairCorners(st));
-    ctx.fillStyle = 'rgba(181,136,88,.55)'; ctx.fill();
-    ctx.setLineDash([4, 3]); ctx.strokeStyle = '#5a3d26'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = badStairs.has(i) ? 'rgba(229,83,75,.6)' : 'rgba(181,136,88,.55)'; ctx.fill();
+    const sel = i === selStair && mode === 'stairs';
+    ctx.setLineDash(sel ? [] : [4, 3]); ctx.strokeStyle = sel ? '#4a7bd0' : '#5a3d26'; ctx.lineWidth = sel ? 3 : 1.5; ctx.stroke(); ctx.setLineDash([]);
     for (let k = 1; k < 8; k++) { // step lines
       const [ax, ay] = toScreen(...fromStair(st, (k / 8) * st.length, -st.width / 2));
       const [bx, by] = toScreen(...fromStair(st, (k / 8) * st.length, st.width / 2));
@@ -438,7 +542,22 @@ function draw() {
     }
     const [lx, ly] = toScreen(st.x, st.y);
     ctx.fillStyle = '#222'; ctx.font = `${11 * (window.devicePixelRatio || 1)}px system-ui`; ctx.textAlign = 'center';
-    ctx.fillText(`${st.from} → ${st.to}`, lx, ly);
+    const other = st.from === curFloor ? st.to : st.from;
+    const dir = floorLevel(other) > floorLevel(curFloor) ? 'up' : 'down';
+    ctx.fillText(`${st.from} → ${st.to} (${dir} to ${floorName(other)})`, lx, ly);
+    // arrow along the middle, from start to far end
+    const [ax, ay] = toScreen(...fromStair(st, st.length * 0.2, 0)), [bx, by] = toScreen(...fromStair(st, st.length * 0.8, 0));
+    const ang = Math.atan2(by - ay, bx - ax), hd = 9 * dpr;
+    ctx.strokeStyle = '#222'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by);
+    ctx.moveTo(bx - hd * Math.cos(ang - 0.5), by - hd * Math.sin(ang - 0.5)); ctx.lineTo(bx, by);
+    ctx.lineTo(bx - hd * Math.cos(ang + 0.5), by - hd * Math.sin(ang + 0.5)); ctx.stroke();
+    if (mode === 'stairs') for (const end of [0, 1]) { // drag handles at the two ends
+      const [hx, hy] = toScreen(...fromStair(st, end * st.length, 0));
+      ctx.beginPath(); ctx.arc(hx, hy, 6 * dpr, 0, 7);
+      ctx.fillStyle = (end ? st.to : st.from) === curFloor ? '#4a7bd0' : '#8a93a3'; ctx.fill();
+      ctx.strokeStyle = '#222'; ctx.lineWidth = 1; ctx.stroke();
+    }
   }
   ctx.restore();
 

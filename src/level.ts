@@ -139,15 +139,23 @@ export function validateOutline(outline: Pt[], holes: Pt[][] = []): string[] {
 }
 
 /** Problems with the staircases of a level (empty if fine). */
-export function validateStairs(def: LevelDef): string[] {
+export function validateStairs(def: LevelDef, bad?: Set<number>): string[] {
   const issues: string[] = [];
   const outlineOf = (f: number) => (f === 0 ? def.outline : def.floors?.[f - 1]?.outline);
   (def.stairs ?? []).forEach((st, i) => {
-    const name = `Stairs ${i + 1}`;
+    const name = `Stairs ${i + 1}`, n = issues.length;
+    if (st.from === st.to) issues.push(`${name} start and end on the same floor.`);
     if (st.length < MIN_STAIR_LENGTH) issues.push(`${name} should be at least ${MIN_STAIR_LENGTH} m long.`);
     const start = outlineOf(st.from), end = outlineOf(st.to);
-    if (start && !pointInPoly(fromStair(st, 0.1, 0), start)) issues.push(`${name}: its start is not inside floor ${st.from}'s outline.`);
-    if (end && !pointInPoly(fromStair(st, st.length - 0.1, 0), end)) issues.push(`${name}: its end is not inside floor ${st.to}'s outline.`);
+    // The sofa uses floor `from`'s walls on the near half and floor `to`'s on the far half, so each
+    // floor's outline must cover its whole half (corners checked, slightly inset).
+    const L = st.length, t = st.width / 2 - 0.05;
+    const half = (s0: number, s1: number) => [s0, s1].flatMap(s => [fromStair(st, s, -t), fromStair(st, s, t)]);
+    if (start && !half(0.1, L / 2).every(p => pointInPoly(p, start)))
+      issues.push(`${name}: floor ${st.from}'s outline must cover its first half (where it starts).`);
+    if (end && !half(L / 2, L - 0.1).every(p => pointInPoly(p, end)))
+      issues.push(`${name}: floor ${st.to}'s outline must cover its second half (up to its end).`);
+    if (issues.length > n) bad?.add(i);
   });
   return issues;
 }

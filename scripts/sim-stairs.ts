@@ -1,4 +1,4 @@
-// Headless check for stairs: drag the sofa from the yard of Level 5, up the stairs, into the attic goal.
+// Headless check for stairs: drag the sofa from the yard of Level 5, up two flights of stairs, into the goal on floor 2.
 import { SofaWorld } from '../src/physics';
 import { levels } from '../src/levels';
 
@@ -8,7 +8,8 @@ const sim = new SofaWorld(level);
 const g = level.goal, gx = (g.x1 + g.x2) / 2, gy = (g.y1 + g.y2) / 2;
 // Grab-point targets and desired sofa angle at each.
 const path: [number, number, number][] = [
-  [0.5, 2, 0], [5, 2, 0], [8, 2, 0], [11.5, 2, 0], [12.5, 1, 0], [gx, gy, 0],
+  [0.5, 2, 0], [4.6, 2, 0], [5.8, 3.1, 0], [8, 3.1, 0], [11.6, 3.1, 0], // up to the bedrooms
+  [11.6, -0.33, 0], [9.5, -0.33, 0], [7, -0.33, 0], [4.5, -0.33, 0], [3.5, 2.5, 0], [gx, gy, 0], // up to floor 2
 ];
 const start = sim.pose();
 sim.grab({ x: start.x, y: start.y });

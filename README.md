@@ -45,13 +45,17 @@ A level file holds:
   `items` are the main floor (floor 0, named by `floor_name`). Each entry of `floors` is another floor (1, 2, ...):
   `name`, `level` (storey: 1 is upstairs, -1 downstairs) and its own `outline`, `holes`, `zones` and `items`.
   A staircase is `{ "from", "to", "x", "y", "length", "width", "angle" }`: a straight rectangle centered at `x`,
-  `y`, running `length` meters in direction `angle` (radians) from floor `from` to floor `to`. Both floors'
-  outlines must include the stair rectangle; it opens onto `from` at its start and onto `to` at its end. The sofa
+  `y`, running `length` meters in direction `angle` (radians) from floor `from` to floor `to`. It opens onto
+  `from` at its start and onto `to` at its end; `from`'s outline must cover the first half of the stair
+  rectangle and `to`'s the second half. Stairs have solid side rails, and floor walls inside the rectangle are
+  ignored while the sofa is on the stairs. The sofa
   tilts as it climbs, and the view switches floors at the middle of the stairs. `sofa.floor` and `goal.floor`
   (default 0) say which floor the sofa starts on and the goal is on. In the editor, the **Floor** menu picks the
   floor to edit (+ Floor and Delete floor add and remove floors); placing the sofa or goal puts it on that floor.
-  Stairs are still edited in the JSON box.
- (optional): scoring. A level is worth `best_score` if finished within
+  In **Stairs** mode, click empty floor to add stairs from the current floor to the chosen "To floor"; drag
+  stairs to move them, drag the handle at either end to stretch and turn them, and set from/to, length, width
+  and angle in the fields. Stairs with a problem are drawn red.
+- `par_time_s` and `best_score` (optional): scoring. A level is worth `best_score` if finished within
   `par_time_s` seconds, then `best_score * exp(-(t - par_time_s) / par_time_s)`. The game total is the sum
   over completed levels. Defaults are 60 s and 500 points.
 
