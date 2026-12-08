@@ -60,7 +60,78 @@ const MODELS: Record<ItemType, () => THREE.Group> = {
       g.add(box(0.05, 0.42, 0.05, sx * (s.w / 2 - 0.035), 0.21, sz * (s.d / 2 - 0.035), wood));
     return g;
   },
+  twinBed: () => bed(ITEM_SPECS.twinBed as BoxSpec, 1, 0x5b7fa8),
+  kingBed: () => bed(ITEM_SPECS.kingBed as BoxSpec, 2, 0x8a5a7a),
+  vase() {
+    const g = new THREE.Group(), r = (ITEM_SPECS.vase as { r: number }).r;
+    const glaze = std(0x2f6f8f, 0.3);
+    g.add(cyl(r * 0.75, r * 0.55, 0.25, 0.125, glaze)); // foot to belly
+    g.add(cyl(r * 0.45, r * 0.75, 0.3, 0.4, glaze));    // belly to neck
+    g.add(cyl(r * 0.5, r * 0.45, 0.08, 0.59, glaze));   // lip
+    const stem = std(0x3f7a3a), petals = [0xe85d75, 0xf2c14e, 0xffffff, 0xc77dff, 0xff8c42];
+    for (let k = 0; k < 7; k++) {
+      const a = (k / 7) * Math.PI * 2, lean = 0.18 + (k % 3) * 0.08, len = 0.45 + (k % 2) * 0.12;
+      const s = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, len, 6), stem);
+      s.position.set(Math.cos(a) * Math.sin(lean) * len / 2, 0.6 + Math.cos(lean) * len / 2, Math.sin(a) * Math.sin(lean) * len / 2);
+      s.rotation.set(Math.sin(a) * lean, 0, -Math.cos(a) * lean);
+      g.add(s);
+      const f = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), std(petals[k % petals.length], 0.7));
+      f.position.set(Math.cos(a) * Math.sin(lean) * len, 0.6 + Math.cos(lean) * len, Math.sin(a) * Math.sin(lean) * len);
+      g.add(f);
+    }
+    return g;
+  },
+  statue() {
+    const g = new THREE.Group(), s = ITEM_SPECS.statue as BoxSpec;
+    const marble = std(0xe8e4dc, 0.35), stone = std(0xbdb6aa, 0.6);
+    g.add(box(s.w, 0.08, s.d, 0, 0.04, 0, stone));
+    g.add(box(s.w * 0.8, 0.8, s.d * 0.8, 0, 0.48, 0, marble));
+    g.add(box(s.w, 0.06, s.d, 0, 0.91, 0, stone));
+    g.add(cyl(0.09, 0.13, 0.5, 1.19, marble));   // body
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.085, 16, 12), marble);
+    head.position.y = 1.53; g.add(head);
+    for (const sx of [-1, 1]) {                   // arms
+      const arm = cyl(0.03, 0.035, 0.4, 0, marble);
+      arm.position.set(sx * 0.13, 1.2, 0); arm.rotation.z = sx * 0.15; g.add(arm);
+    }
+    return g;
+  },
+  desk() {
+    const g = new THREE.Group(), s = ITEM_SPECS.desk as BoxSpec;
+    const wood = std(0x8b6a4a), dark = std(0x5c4430), H = 0.75;
+    g.add(box(s.w, 0.04, s.d, 0, H - 0.02, 0, wood));
+    g.add(box(0.42, H - 0.04, s.d - 0.04, s.w / 2 - 0.23, (H - 0.04) / 2, 0, wood)); // drawers
+    for (let k = 0; k < 3; k++) g.add(box(0.36, 0.18, 0.01, s.w / 2 - 0.23, 0.12 + k * 0.23, s.d / 2 - 0.015, dark));
+    for (const sz of [-1, 1]) g.add(box(0.05, H - 0.04, 0.05, -s.w / 2 + 0.05, (H - 0.04) / 2, sz * (s.d / 2 - 0.05), dark));
+    g.add(box(s.w - 0.5, 0.35, 0.02, -0.2, H - 0.25, -s.d / 2 + 0.03, wood)); // modesty panel
+    g.add(box(0.34, 0.02, 0.24, -0.2, H + 0.01, 0.05, std(0x33373d, 0.4)));      // laptop
+    return g;
+  },
+  recliner() {
+    const g = new THREE.Group(), s = ITEM_SPECS.recliner as BoxSpec;
+    const leather = std(0x6b4a33, 0.55), arm = 0.16;
+    g.add(box(s.w, 0.3, s.d, 0, 0.15, 0, leather));                                       // base
+    g.add(box(s.w - 2 * arm, 0.14, s.d - 0.2, 0, 0.37, 0.08, std(0x7a5640, 0.6)));       // seat cushion
+    for (const sx of [-1, 1]) g.add(box(arm, 0.32, s.d - 0.05, sx * (s.w / 2 - arm / 2), 0.46, 0.02, leather)); // arms
+    const back = box(s.w - 2 * arm + 0.04, 0.7, 0.2, 0, 0.72, -s.d / 2 + 0.16, leather);
+    back.rotation.x = -0.2; g.add(back);
+    return g;
+  },
 };
+
+type BoxSpec = { w: number; d: number };
+/** A bed: headboard at the back (-z), pillows, mattress and a blanket over the foot end. */
+function bed(s: BoxSpec, pillows: number, blanket: number): THREE.Group {
+  const g = new THREE.Group();
+  const wood = std(0x6e4b2f), linen = std(0xf4f1ea, 0.9);
+  g.add(box(s.w, 0.28, s.d, 0, 0.14, 0, wood));
+  g.add(box(s.w - 0.06, 0.22, s.d - 0.08, 0, 0.39, 0.02, linen));
+  g.add(box(s.w - 0.02, 0.05, s.d * 0.62, 0, 0.52, s.d / 2 - s.d * 0.31 - 0.02, std(blanket, 0.85)));
+  g.add(box(s.w, 0.95, 0.07, 0, 0.475, -s.d / 2 + 0.035, wood));
+  const pw = (s.w - 0.2) / pillows;
+  for (let k = 0; k < pillows; k++) g.add(box(pw - 0.08, 0.12, 0.34, -s.w / 2 + 0.1 + pw * (k + 0.5), 0.56, -s.d / 2 + 0.3, linen));
+  return g;
+}
 
 export type ZoomMode = 'fit' | 'follow';
 

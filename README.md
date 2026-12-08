@@ -39,10 +39,12 @@ A level file holds:
 - `sofa`: `length`, `depth`, start `x`, `y`, and `angle` in radians. Optional `wing` (end length) and
   `bend` (degrees, 0–90) fold the ends forward into a U shape.
 - `goal`: a rectangle (`x1`, `y1`, `x2`, `y2`). Every corner of the sofa must end up inside it.
-- `items` (optional): furniture, `{ "type": "lamp" | "shelf" | "chair", "x", "y", "angle" }`, with as many copies as you
-  like. Items are solid and can't be dragged. Bumping a lamp costs 50 points (once per lamp), which is taken off the
-  level score and turns the lamp red. Shelves and chairs are plain obstacles. Sizes, penalties and labels live in
-  `ITEM_SPECS` in `src/items.ts`. Add the **Items** mode in the editor to place them.
+- `items` (optional): furniture, `{ "type", "x", "y", "angle" }`, with as many copies as you like. Types:
+  `lamp` (floor lamp), `shelf` (bookshelf), `chair`, `twinBed`, `kingBed`, `vase` (floor vase with flowers),
+  `statue`, `desk` and `recliner`. Items are solid and can't be dragged. Bumping a lamp costs 50 points, a vase
+  100 and a statue 150 (once per item); it's taken off the level score and the item turns red. The rest are plain
+  obstacles. Sizes, penalties and labels live in `ITEM_SPECS` in `src/items.ts`, models in `src/view.ts`. Use
+  the **Items** tab in the editor to place them.
 - `floors` and `stairs` (optional): more floors joined by staircases. The top-level `outline`, `holes`, `zones` and
   `items` are the main floor (floor 0, named by `floor_name`). Each entry of `floors` is another floor (1, 2, ...):
   `name`, `level` (storey: 1 is upstairs, -1 downstairs) and its own `outline`, `holes`, `zones` and `items`.

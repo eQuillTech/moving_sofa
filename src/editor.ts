@@ -12,10 +12,23 @@ type Mode = 'outline' | 'sofa' | 'goal' | 'items' | 'stairs' | 'level';
 const HELP: Record<Mode, string> = {
   outline: 'Click to add a point to the selected shape (on its edge it inserts there). Drag any point to move it. Double-click or Delete removes a point. Holes are solid blocks the sofa must go around.',
   sofa: 'Click or drag to place the sofa start on the floor being edited. Edit size and angle in the fields.',
-  items: 'Pick a type, then click empty floor to place one (copies are fine). Drag an item to move it; set its angle in the field. Delete removes the selected item. Items are solid; the lamp costs points when bumped.',
+  items: 'Pick a type, then click empty floor to place one (copies are fine). Click an item to select it: the menu shows its type, and changing the menu changes it. Drag to move; set its angle in the field. Delete removes the selected item. Items are solid; the lamp costs points when bumped.',
   stairs: 'Click empty floor to add stairs going from this floor to the "To floor". Drag stairs to move them; drag the round handle at either end to stretch and turn them (15° steps). The far end must sit inside the other floor\'s outline (dashed). Delete removes the selected stairs.',
   level: 'Name, hint and scoring for the whole level, plus loading a level and its JSON. (Right-drag pans and the wheel zooms in every tab.)',
   goal: 'Drag to draw the goal rectangle on the floor being edited. Every corner of the sofa must end up inside it.',
+};
+
+/** How each item type looks in the plan: fill color and icon. */
+const ITEM_LOOK: Record<ItemType, { color: string; icon: string }> = {
+  lamp: { color: '#e8c35a', icon: '💡' },
+  vase: { color: '#e891b0', icon: '💐' },
+  statue: { color: '#cfc9bd', icon: '🗿' },
+  shelf: { color: '#8a6a4a', icon: '📚' },
+  chair: { color: '#9a7350', icon: '🪑' },
+  twinBed: { color: '#7d93ad', icon: '🛏️' },
+  kingBed: { color: '#9a7d93', icon: '🛏️' },
+  desk: { color: '#8b6a4a', icon: '🖥️' },
+  recliner: { color: '#7a5a42', icon: '💺' },
 };
 
 const normalize = (d: LevelDef): LevelDef => {
@@ -110,6 +123,7 @@ function syncFields() {
   if (zone) $<HTMLSelectElement>('zoneKind').value = zone.kind;
   $<HTMLButtonElement>('delShape').disabled = active === 0;
   $<HTMLButtonElement>('delItem').disabled = selItem < 0;
+  if (selItem >= 0) $<HTMLSelectElement>('itemType').value = F().items![selItem].type;
   $<HTMLInputElement>('ia').disabled = selItem < 0;
   $<HTMLInputElement>('ia').value = selItem >= 0 ? String(Math.round(((F().items![selItem].angle ?? 0) * 180) / Math.PI)) : '';
   curFloor = Math.min(curFloor, floorCount() - 1);
@@ -400,6 +414,10 @@ stairField('stLen', (g, v) => { g.length = Math.max(0.5, parseFloat(v) || g.leng
 stairField('stWid', (g, v) => { g.width = Math.max(0.5, parseFloat(v) || g.width); });
 stairField('stAng', (g, v) => { g.angle = r2(((parseFloat(v) || 0) * Math.PI) / 180); });
 $('itemType').innerHTML = ITEM_TYPES.map(t => `<option value="${t}">${ITEM_SPECS[t].label}${ITEM_SPECS[t].penalty ? ` (−${ITEM_SPECS[t].penalty} if bumped)` : ''}</option>`).join('');
+$('itemType').addEventListener('change', e => {
+  if (selItem < 0) return; // otherwise it just picks the type of the next item placed
+  pushHistory(); F().items![selItem].type = (e.target as HTMLSelectElement).value as ItemType; save();
+});
 $('ia').addEventListener('change', e => {
   if (selItem < 0) return;
   pushHistory(); F().items![selItem].angle = ((parseFloat((e.target as HTMLInputElement).value) || 0) * Math.PI) / 180; save();
@@ -574,11 +592,20 @@ function draw() {
     const out = itemOutline(it);
     ctx.beginPath(); path(out);
     const penalty = ITEM_SPECS[it.type]?.penalty;
-    ctx.fillStyle = badItems.has(i) ? '#e5534b' : penalty ? '#e8c35a' : '#8a6a4a'; ctx.fill();
+    ctx.fillStyle = badItems.has(i) ? '#e5534b' : ITEM_LOOK[it.type]?.color ?? (penalty ? '#e8c35a' : '#8a6a4a'); ctx.fill();
     ctx.lineWidth = i === selItem ? 3 : 1.5; ctx.strokeStyle = i === selItem ? '#4a7bd0' : '#222'; ctx.stroke();
-    if (it.type !== 'lamp') { // front marker: a short line toward +y of the item
-      const a = it.angle ?? 0, [cx, cy] = toScreen(it.x, it.y), len = 0.15 * view.scale;
+    const a = it.angle ?? 0, [cx, cy] = toScreen(it.x, it.y);
+    if (ITEM_SPECS[it.type]?.shape === 'box') { // front marker: a short line toward +y of the item
+      const len = 0.15 * view.scale;
       ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx - Math.sin(a) * len, cy + Math.cos(a) * len); ctx.strokeStyle = '#222'; ctx.stroke();
+    }
+    // An icon, so items of the same size and shape (lamp, vase) can be told apart.
+    const size = Math.min(0.32 * view.scale, 28 * dpr);
+    if (size >= 9 * dpr && ITEM_LOOK[it.type]) {
+      ctx.font = `${size}px system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(ITEM_LOOK[it.type].icon, cx, cy);
+      ctx.textBaseline = 'alphabetic';
     }
   });
 

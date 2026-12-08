@@ -3,7 +3,7 @@
 import { pointInPoly, type Level, type LevelDef, type Pt } from './level';
 import { nearSofa } from './sofa';
 
-export type ItemType = 'lamp' | 'shelf' | 'chair';
+export type ItemType = 'lamp' | 'shelf' | 'chair' | 'twinBed' | 'kingBed' | 'vase' | 'statue' | 'desk' | 'recliner';
 
 export interface ItemDef {
   type: ItemType;
@@ -22,6 +22,12 @@ export const ITEM_SPECS: Record<ItemType, ItemSpec> = {
   lamp:  { label: 'Floor lamp', penalty: 50, shape: 'circle', r: 0.2 },
   shelf: { label: 'Bookshelf',  penalty: 0,  shape: 'box', w: 1.2, d: 0.35 },
   chair: { label: 'Chair',      penalty: 0,  shape: 'box', w: 0.5, d: 0.5 },
+  twinBed:  { label: 'Twin bed',          penalty: 0,   shape: 'box', w: 1.0, d: 2.0 },
+  kingBed:  { label: 'King-size bed',     penalty: 0,   shape: 'box', w: 1.95, d: 2.1 },
+  vase:     { label: 'Floor vase',        penalty: 100, shape: 'circle', r: 0.2 },
+  statue:   { label: 'Statue',            penalty: 150, shape: 'box', w: 0.5, d: 0.5 },
+  desk:     { label: 'Desk',              penalty: 0,   shape: 'box', w: 1.4, d: 0.7 },
+  recliner: { label: 'Recliner',          penalty: 0,   shape: 'box', w: 0.9, d: 0.95 },
 };
 export const ITEM_TYPES = Object.keys(ITEM_SPECS) as ItemType[];
 export const isItemType = (t: unknown): t is ItemType => typeof t === 'string' && t in ITEM_SPECS;

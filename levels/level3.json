@@ -18,7 +18,9 @@
     {"type":"lamp","x":3.5,"y":6.4,"angle":0},
     {"type":"lamp","x":15.5,"y":0.6,"angle":0},
     {"type":"chair","x":9.9,"y":-3.4,"angle":1.5707963267948966},
-    {"type":"shelf","x":3.8,"y":11.2,"angle":3.141592653589793}
+    {"type":"shelf","x":3.8,"y":11.2,"angle":3.141592653589793},
+    {"type":"vase","x":11.7,"y":3.2,"angle":0},
+    {"type":"statue","x":-4,"y":-0.9,"angle":0}
   ],
   "par_time_s": 44.5,
   "best_score": 1500
