@@ -143,11 +143,23 @@ $('next').addEventListener('click', () => {
 });
 window.addEventListener('resize', () => view.resize());
 
+// ---- floors ------------------------------------------------------------
+let fadeTimer = 0;
+/** Show another floor behind a quick fade, so the jump between floors reads as a cut. */
+function switchFloor(floor: number) {
+  const fade = $('fade');
+  fade.classList.add('on');
+  view.showFloor(floor);
+  clearTimeout(fadeTimer);
+  fadeTimer = window.setTimeout(() => fade.classList.remove('on'), 120);
+}
+
 // ---- score readout -----------------------------------------------------
 let lastStats = '';
 function updateStats(level: Level) {
   const live = Math.round(levelScore(level, elapsed, sim.penalty));
-  const text = `Score ${total}<br>This level ${sim.won ? '✓' : live} · ${Math.floor(elapsed)} s`
+  const floorName = level.floorList.length > 1 ? `${level.floorList[view.floor].name}<br>` : '';
+  const text = `${floorName}Score ${total}<br>This level ${sim.won ? '✓' : live} · ${Math.floor(elapsed)} s`
     + (sim.penalty ? `<br><span class="bump">Bumped −${sim.penalty}</span>` : '');
   if (text !== lastStats) { $('stats').innerHTML = text; lastStats = text; }
 }
@@ -168,7 +180,8 @@ function frame(now: number) {
 
     if (!sim.won) elapsed += Math.min(dt, 1); // ignore long gaps, e.g. a hidden tab
     sim.update(dt);
-    view.setPose(sim.pose());
+    if (sim.floor !== view.floor) switchFloor(sim.floor);
+    view.setPose(sim.pose(), sim.elevation());
 
     const level = levels[levelIdx];
     if (sim.won && finishedAt === null) {

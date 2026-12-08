@@ -41,7 +41,17 @@ A level file holds:
   like. Items are solid and can't be dragged. Bumping a lamp costs 50 points (once per lamp), which is taken off the
   level score and turns the lamp red. Shelves and chairs are plain obstacles. Sizes, penalties and labels live in
   `ITEM_SPECS` in `src/items.ts`. Add the **Items** mode in the editor to place them.
-- `par_time_s` and `best_score` (optional): scoring. A level is worth `best_score` if finished within
+- `floors` and `stairs` (optional): more floors joined by staircases. The top-level `outline`, `holes`, `zones` and
+  `items` are the main floor (floor 0, named by `floor_name`). Each entry of `floors` is another floor (1, 2, ...):
+  `name`, `level` (storey: 1 is upstairs, -1 downstairs) and its own `outline`, `holes`, `zones` and `items`.
+  A staircase is `{ "from", "to", "x", "y", "length", "width", "angle" }`: a straight rectangle centered at `x`,
+  `y`, running `length` meters in direction `angle` (radians) from floor `from` to floor `to`. Both floors'
+  outlines must include the stair rectangle; it opens onto `from` at its start and onto `to` at its end. The sofa
+  tilts as it climbs, and the view switches floors at the middle of the stairs. `sofa.floor` and `goal.floor`
+  (default 0) say which floor the sofa starts on and the goal is on. In the editor, the **Floor** menu picks the
+  floor to edit (+ Floor and Delete floor add and remove floors); placing the sofa or goal puts it on that floor.
+  Stairs are still edited in the JSON box.
+ (optional): scoring. A level is worth `best_score` if finished within
   `par_time_s` seconds, then `best_score * exp(-(t - par_time_s) / par_time_s)`. The game total is the sum
   over completed levels. Defaults are 60 s and 500 points.
 
@@ -59,8 +69,9 @@ but it only runs by hand.
 
 ## Code layout
 
-- `src/physics.ts`: planck.js simulation, with no DOM code, so it runs headless (`npm run sim` plays level 1).
+- `src/physics.ts`: planck.js simulation, with no DOM code, so it runs headless (`npm run sim` plays level 1, `npm run sim:stairs` carries the sofa up to Level 5's attic).
 - `src/level.ts`: level format, wall generation and validation.
+- `src/stairs.ts`: staircase geometry (positions along the stairs, heights, which floor a point is on).
 - `src/items.ts`: furniture types, footprints and bump penalties.
 - `src/sofa.ts`: sofa shape shared by physics, the 3D view and the editor.
 - `src/view.ts`: Three.js scene. `src/main.ts`: input and game loop. `src/editor.ts`: level editor.

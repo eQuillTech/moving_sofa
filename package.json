@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "sim": "tsx scripts/sim.ts",
-    "build:game": "tsc --noEmit && vite build --mode game"
+    "build:game": "tsc --noEmit && vite build --mode game",
+    "sim:stairs": "tsx scripts/sim-stairs.ts"
   },
   "dependencies": {
     "planck": "^1.0.0",

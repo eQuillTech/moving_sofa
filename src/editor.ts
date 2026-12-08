@@ -1,4 +1,5 @@
-import { buildLevel, validateOutline, type LevelDef, type Pt } from './level';
+import { validateOutline, validateStairs, wallQuads, WALL_THICKNESS, type FloorDef, type LevelDef, type Pt } from './level';
+import { stairCorners, fromStair } from './stairs';
 import { levelDefs, DRAFT_KEY } from './levels';
 import { sofaParts, MAX_BEND } from './sofa';
 import { ITEM_SPECS, ITEM_TYPES, itemOutline, onItem, validateItems, type ItemType } from './items';
@@ -10,18 +11,21 @@ const ctx = cv.getContext('2d')!;
 type Mode = 'outline' | 'sofa' | 'goal' | 'items';
 const HELP: Record<Mode, string> = {
   outline: 'Click to add a point to the selected shape (on its edge it inserts there). Drag any point to move it. Double-click or Delete removes a point. Holes are solid blocks the sofa must go around.',
-  sofa: 'Click or drag to place the sofa start. Edit size and angle in the fields.',
+  sofa: 'Click or drag to place the sofa start on the floor being edited. Edit size and angle in the fields.',
   items: 'Pick a type, then click empty floor to place one (copies are fine). Drag an item to move it; set its angle in the field. Delete removes the selected item. Items are solid; the lamp costs points when bumped.',
-  goal: 'Drag to draw the goal rectangle. Every corner of the sofa must end up inside it.',
+  goal: 'Drag to draw the goal rectangle on the floor being edited. Every corner of the sofa must end up inside it.',
 };
 
 const normalize = (d: LevelDef): LevelDef => {
-  d.holes = (d.holes ?? []).map(h => h.slice());
-  d.zones = d.zones ?? [];
-  d.items = d.items ?? [];
+  for (const f of [d, ...(d.floors ?? [])]) {
+    f.holes = (f.holes ?? []).map(h => h.slice());
+    f.zones = f.zones ?? [];
+    f.items = f.items ?? [];
+  }
   return d;
 };
 let def: LevelDef = normalize(structuredClone(levelDefs[0]));
+let curFloor = 0; // floor being edited: 0 = main floor (top-level fields), then def.floors
 let active = 0; // shape being edited: 0 = outline, then the holes, then the floor zones
 try {
   const raw = localStorage.getItem(DRAFT_KEY);
@@ -36,12 +40,21 @@ let hover: Pt | null = null;
 let badItems = new Set<number>(); // items with a validation problem, drawn in red
 let selItem = -1; // selected item index, or -1
 
-const polys = (): Pt[][] => [def.outline, ...(def.holes ?? []), ...(def.zones ?? []).map(z => z.poly)];
-const holeCount = () => def.holes?.length ?? 0;
+type FloorShapes = Pick<FloorDef, 'outline' | 'holes' | 'zones' | 'items'>;
+/** The shapes of the floor being edited: the level itself for the main floor, else one of def.floors. */
+const F = (): FloorShapes => (curFloor === 0 ? def : def.floors![curFloor - 1]);
+const floorCount = () => 1 + (def.floors?.length ?? 0);
+const floorName = (k: number) => (k === 0 ? def.floor_name ?? 'Main floor' : def.floors![k - 1].name);
+const floorLevel = (k: number) => (k === 0 ? 0 : def.floors![k - 1].level);
+const onThisFloor = (f: number | undefined) => (f ?? 0) === curFloor;
+/** Store a floor number, leaving it out of the JSON for the main floor. */
+function setFloor(o: { floor?: number }) { if (curFloor === 0) delete o.floor; else o.floor = curFloor; }
+const polys = (): Pt[][] => [F().outline, ...(F().holes ?? []), ...(F().zones ?? []).map(z => z.poly)];
+const holeCount = () => F().holes?.length ?? 0;
 /** The zone being edited, or null if the active shape is the outline or a hole. */
-const activeZone = () => (active > holeCount() ? def.zones![active - holeCount() - 1] : null);
+const activeZone = () => (active > holeCount() ? F().zones![active - holeCount() - 1] : null);
 const shapeLabel = (k: number) =>
-  k === 0 ? 'Outer outline' : k <= holeCount() ? `Hole ${k}` : `Zone ${k - holeCount()} (${def.zones![k - holeCount() - 1].kind})`;
+  k === 0 ? 'Outer outline' : k <= holeCount() ? `Hole ${k}` : `Zone ${k - holeCount()} (${F().zones![k - holeCount() - 1].kind})`;
 const snapStep = () => parseFloat($<HTMLSelectElement>('snap').value);
 const snap = (v: number) => Math.round(v / snapStep()) * snapStep();
 const r2 = (v: number) => Math.round(v * 1000) / 1000;
@@ -66,7 +79,7 @@ function formatJson(d: LevelDef): string {
   "sofa": ${JSON.stringify(d.sofa)},
   "outline": ${pts(d.outline)},
   "holes": [${(d.holes ?? []).map(h => '\n    ' + pts(h)).join(',')}${d.holes?.length ? '\n  ' : ''}],
-  "zones": [\n${zones}\n  ],
+  "zones": [\n${zones}\n  ],${d.floor_name ? `\n  "floor_name": ${JSON.stringify(d.floor_name)},` : ''}${d.floors?.length ? `\n  "floors": ${JSON.stringify(d.floors, null, 2).replace(/\n/g, '\n  ')},` : ''}${d.stairs?.length ? `\n  "stairs": [\n${d.stairs.map(st => `    ${JSON.stringify(st)}`).join(',\n')}\n  ],` : ''}
   "goal": ${JSON.stringify(d.goal)}${d.items?.length ? `,\n  "items": [\n${items}\n  ]` : ''}${d.par_time_s != null ? `,\n  "par_time_s": ${d.par_time_s}` : ''}${d.best_score != null ? `,\n  "best_score": ${d.best_score}` : ''}
 }
 `;
@@ -92,11 +105,27 @@ function syncFields() {
   $<HTMLButtonElement>('delShape').disabled = active === 0;
   $<HTMLButtonElement>('delItem').disabled = selItem < 0;
   $<HTMLInputElement>('ia').disabled = selItem < 0;
-  $<HTMLInputElement>('ia').value = selItem >= 0 ? String(Math.round(((def.items![selItem].angle ?? 0) * 180) / Math.PI)) : '';
+  $<HTMLInputElement>('ia').value = selItem >= 0 ? String(Math.round(((F().items![selItem].angle ?? 0) * 180) / Math.PI)) : '';
+  curFloor = Math.min(curFloor, floorCount() - 1);
+  const fsel = $<HTMLSelectElement>('floor');
+  fsel.innerHTML = Array.from({ length: floorCount() }, (_, k) =>
+    `<option value="${k}">${k}: ${floorName(k)} (storey ${floorLevel(k)})</option>`).join('');
+  fsel.value = String(curFloor);
+  if (document.activeElement !== $('floorName')) $<HTMLInputElement>('floorName').value = floorName(curFloor);
+  $<HTMLInputElement>('floorLevel').value = String(floorLevel(curFloor));
+  $<HTMLInputElement>('floorLevel').disabled = curFloor === 0;
+  $<HTMLButtonElement>('delFloor').disabled = curFloor === 0;
+  $('floorInfo').textContent = `Sofa starts on ${floorName(def.sofa.floor ?? 0)}; goal is on ${floorName(def.goal.floor ?? 0)}.`;
   badItems = new Set();
-  const issues = [...validateOutline(def.outline, def.holes), ...validateItems(def, badItems)];
+  const issues = [
+    ...validateOutline(F().outline, F().holes),
+    ...validateItems({
+      ...F(), goal: onThisFloor(def.goal.floor) ? def.goal : undefined, sofa: onThisFloor(def.sofa.floor) ? def.sofa : undefined,
+    }, badItems),
+    ...validateStairs(def),
+  ];
   const st = $('status');
-  st.textContent = issues.length ? '⚠ ' + issues.slice(0, 2).join(' ') : `OK — ${def.outline.length} points, ${holeCount()} holes, ${def.zones?.length ?? 0} zones, ${def.items?.length ?? 0} items`;
+  st.textContent = issues.length ? '⚠ ' + issues.slice(0, 2).join(' ') : `OK — ${F().outline.length} points, ${holeCount()} holes, ${F().zones?.length ?? 0} zones, ${F().items?.length ?? 0} items`;
   st.className = issues.length ? '' : 'ok';
   document.querySelectorAll<HTMLButtonElement>('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   $('modeHelp').textContent = HELP[mode];
@@ -154,15 +183,15 @@ cv.addEventListener('pointerdown', e => {
     drag = { kind: 'vertex', k: active, i: at };
     save();
   } else if (mode === 'items') {
-    const hit = def.items!.findIndex(it => onItem(it, raw, 4 / view.scale));
+    const hit = F().items!.findIndex(it => onItem(it, raw, 4 / view.scale));
     pushHistory();
     if (hit >= 0) selItem = hit;
-    else { def.items!.push({ type: $<HTMLSelectElement>('itemType').value as ItemType, x: w[0], y: w[1], angle: 0 }); selItem = def.items!.length - 1; }
+    else { F().items!.push({ type: $<HTMLSelectElement>('itemType').value as ItemType, x: w[0], y: w[1], angle: 0 }); selItem = F().items!.length - 1; }
     drag = { kind: 'item', i: selItem };
     save();
   } else if (mode === 'sofa') {
     pushHistory(); drag = { kind: 'sofa' };
-    def.sofa.x = w[0]; def.sofa.y = w[1]; save();
+    def.sofa.x = w[0]; def.sofa.y = w[1]; setFloor(def.sofa); save();
   } else {
     pushHistory(); drag = { kind: 'goal', a: w };
   }
@@ -176,10 +205,10 @@ cv.addEventListener('pointermove', e => {
     view.cx -= ((e.clientX - drag.x) * k) / view.scale; view.cy -= ((e.clientY - drag.y) * k) / view.scale;
     drag = { kind: 'pan', x: e.clientX, y: e.clientY };
   } else if (drag?.kind === 'vertex') { polys()[drag.k][drag.i] = w; save(); return; }
-  else if (drag?.kind === 'item') { const it = def.items![drag.i]; it.x = w[0]; it.y = w[1]; save(); return; }
+  else if (drag?.kind === 'item') { const it = F().items![drag.i]; it.x = w[0]; it.y = w[1]; save(); return; }
   else if (drag?.kind === 'sofa') { def.sofa.x = w[0]; def.sofa.y = w[1]; save(); return; }
   else if (drag?.kind === 'goal') {
-    def.goal = { x1: Math.min(drag.a[0], w[0]), y1: Math.min(drag.a[1], w[1]), x2: Math.max(drag.a[0], w[0]), y2: Math.max(drag.a[1], w[1]) };
+    def.goal = { ...def.goal, floor: curFloor || undefined, x1: Math.min(drag.a[0], w[0]), y1: Math.min(drag.a[1], w[1]), x2: Math.max(drag.a[0], w[0]), y2: Math.max(drag.a[1], w[1]) };
     save(); return;
   }
   draw();
@@ -203,11 +232,16 @@ cv.addEventListener('wheel', e => {
 
 function deleteItem() {
   if (selItem < 0) return;
-  pushHistory(); def.items!.splice(selItem, 1); selItem = -1; save();
+  pushHistory(); F().items!.splice(selItem, 1); selItem = -1; save();
 }
 function undo() {
   const prev = history.pop();
-  if (prev) { def = normalize(JSON.parse(prev)); selItem = Math.min(selItem, def.items!.length - 1); save(); }
+  if (prev) {
+    def = normalize(JSON.parse(prev));
+    curFloor = Math.min(curFloor, floorCount() - 1);
+    selItem = Math.min(selItem, F().items!.length - 1);
+    save();
+  }
 }
 window.addEventListener('keydown', e => {
   if ((e.target as HTMLElement).matches('input, textarea, select')) return;
@@ -221,31 +255,70 @@ window.addEventListener('keydown', e => {
 
 document.querySelectorAll<HTMLButtonElement>('#modes button').forEach(b =>
   b.addEventListener('click', () => { mode = b.dataset.mode as Mode; syncFields(); draw(); }));
+$('floor').addEventListener('change', e => {
+  curFloor = +(e.target as HTMLSelectElement).value; active = 0; selItem = -1; syncFields(); draw();
+});
+$('addFloor').addEventListener('click', () => {
+  pushHistory();
+  const top = Math.max(0, ...(def.floors ?? []).map(f => f.level));
+  const cx = r2(snap(view.cx)), cy = r2(snap(view.cy)), h = 3;
+  (def.floors ??= []).push({
+    name: `Floor ${def.floors.length + 1}`, level: top + 1,
+    outline: [[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]], holes: [], zones: [], items: [],
+  });
+  curFloor = def.floors.length; active = 0; selItem = -1; mode = 'outline'; save();
+});
+$('delFloor').addEventListener('click', () => {
+  const k = curFloor;
+  if (k === 0 || !confirm(`Delete floor ${k} (${floorName(k)}) and the stairs to it?`)) return;
+  pushHistory();
+  def.floors!.splice(k - 1, 1);
+  // Later floors move down one number; stairs to the deleted floor go.
+  const renumber = (f: number) => (f > k ? f - 1 : f);
+  def.stairs = (def.stairs ?? []).filter(st => st.from !== k && st.to !== k)
+    .map(st => ({ ...st, from: renumber(st.from), to: renumber(st.to) }));
+  for (const o of [def.sofa, def.goal]) {
+    const f = o.floor ?? 0;
+    if (f === k) delete o.floor; else if (f > k) o.floor = f - 1;
+  }
+  curFloor = 0; active = 0; selItem = -1; save();
+});
+$('floorName').addEventListener('change', e => {
+  pushHistory();
+  const v = (e.target as HTMLInputElement).value.trim();
+  if (curFloor === 0) { if (v) def.floor_name = v; else delete def.floor_name; }
+  else def.floors![curFloor - 1].name = v || `Floor ${curFloor}`;
+  save();
+});
+$('floorLevel').addEventListener('change', e => {
+  if (curFloor === 0) return;
+  pushHistory(); def.floors![curFloor - 1].level = Math.round(parseFloat((e.target as HTMLInputElement).value) || 1); save();
+});
 $('delItem').addEventListener('click', deleteItem);
 $('itemType').innerHTML = ITEM_TYPES.map(t => `<option value="${t}">${ITEM_SPECS[t].label}${ITEM_SPECS[t].penalty ? ` (−${ITEM_SPECS[t].penalty} if bumped)` : ''}</option>`).join('');
 $('ia').addEventListener('change', e => {
   if (selItem < 0) return;
-  pushHistory(); def.items![selItem].angle = ((parseFloat((e.target as HTMLInputElement).value) || 0) * Math.PI) / 180; save();
+  pushHistory(); F().items![selItem].angle = ((parseFloat((e.target as HTMLInputElement).value) || 0) * Math.PI) / 180; save();
 });
 $('undo').addEventListener('click', undo);
 $('target').addEventListener('change', e => { active = +(e.target as HTMLSelectElement).value; mode = 'outline'; syncFields(); draw(); });
 $('addHole').addEventListener('click', () => {
   pushHistory();
   const cx = r2(snap(view.cx)), cy = r2(snap(view.cy)), h = Math.max(snapStep(), r2(snap(1)));
-  def.holes!.push([[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]]);
-  active = def.holes!.length; mode = 'outline'; save();
+  F().holes!.push([[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]]);
+  active = F().holes!.length; mode = 'outline'; save();
 });
 $('addZone').addEventListener('click', () => {
   pushHistory();
   const cx = r2(snap(view.cx)), cy = r2(snap(view.cy)), h = Math.max(snapStep(), r2(snap(2)));
-  def.zones!.push({ kind: 'room', poly: [[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]] });
-  active = holeCount() + def.zones!.length; mode = 'outline'; save();
+  F().zones!.push({ kind: 'room', poly: [[cx - h, cy - h], [cx + h, cy - h], [cx + h, cy + h], [cx - h, cy + h]] });
+  active = holeCount() + F().zones!.length; mode = 'outline'; save();
 });
 $('delShape').addEventListener('click', () => {
   if (active === 0) return;
   pushHistory();
-  if (active <= holeCount()) def.holes!.splice(active - 1, 1);
-  else def.zones!.splice(active - holeCount() - 1, 1);
+  if (active <= holeCount()) F().holes!.splice(active - 1, 1);
+  else F().zones!.splice(active - holeCount() - 1, 1);
   active = 0; save();
 });
 $('zoneKind').addEventListener('change', e => {
@@ -271,7 +344,7 @@ $('json').addEventListener('change', e => {
   try {
     const next = JSON.parse((e.target as HTMLTextAreaElement).value) as LevelDef;
     if (!Array.isArray(next.outline) || !next.sofa || !next.goal) throw new Error('missing outline, sofa or goal');
-    pushHistory(); def = normalize(next); selItem = -1; $('status').textContent = ''; save();
+    pushHistory(); def = normalize(next); curFloor = Math.min(curFloor, floorCount() - 1); selItem = -1; $('status').textContent = ''; save();
   } catch (err) {
     $('status').className = ''; $('status').textContent = '⚠ JSON: ' + (err as Error).message;
   }
@@ -281,7 +354,7 @@ $('copy').addEventListener('click', async () => {
   $('status').className = 'ok'; $('status').textContent = 'Copied JSON to clipboard.';
 });
 $('play').addEventListener('click', () => {
-  if (validateOutline(def.outline, def.holes).length) { if (!confirm('The outline has problems. Play anyway?')) return; }
+  if (validateOutline(F().outline, F().holes).length) { if (!confirm('The outline has problems. Play anyway?')) return; }
   save();
   window.open('index.html#draft', '_blank');
 });
@@ -289,7 +362,7 @@ const loadSel = $<HTMLSelectElement>('load');
 loadSel.innerHTML = '<option value="">—</option>' + levelDefs.map((l, i) => `<option value="${i}">${l.name}</option>`).join('');
 loadSel.addEventListener('change', () => {
   if (loadSel.value === '') return;
-  pushHistory(); def = normalize(structuredClone(levelDefs[+loadSel.value])); active = 0; selItem = -1; loadSel.value = ''; save();
+  pushHistory(); def = normalize(structuredClone(levelDefs[+loadSel.value])); curFloor = 0; active = 0; selItem = -1; loadSel.value = ''; save();
 });
 
 // ---- drawing -----------------------------------------------------------
@@ -316,14 +389,25 @@ function draw() {
     ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(cv.width, sy); ctx.stroke();
   }
 
-  const valid = def.outline.length >= 3;
-  const holes = (def.holes ?? []).filter(h => h.length >= 3);
+  // Other floors: faint dashed outlines, to line up stairs.
+  ctx.save(); ctx.setLineDash([6, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(160,170,190,.45)';
+  for (let k = 0; k < floorCount(); k++) {
+    if (k === curFloor) continue;
+    const o = k === 0 ? def.outline : def.floors![k - 1].outline;
+    if (o.length >= 3) { ctx.beginPath(); path(o); ctx.stroke(); }
+  }
+  ctx.restore();
+
+  const valid = F().outline.length >= 3;
+  const holes = (F().holes ?? []).filter(h => h.length >= 3);
   if (valid) {
     // wall preview, then floor
     ctx.fillStyle = '#d9d2c5';
-    for (const q of buildLevel(def).walls) { ctx.beginPath(); path(q); ctx.fill(); }
-    ctx.beginPath(); path(def.outline); ctx.fillStyle = '#c99a62'; ctx.fill();
-    for (const z of def.zones ?? []) {
+    for (const q of [...wallQuads(F().outline), ...holes.flatMap(h => wallQuads(h, WALL_THICKNESS, -1))]) {
+      ctx.beginPath(); path(q); ctx.fill();
+    }
+    ctx.beginPath(); path(F().outline); ctx.fillStyle = '#c99a62'; ctx.fill();
+    for (const z of F().zones ?? []) {
       ctx.beginPath(); path(z.poly);
       ctx.fillStyle = z.kind === 'grass' ? '#7fb069' : z.kind === 'room' ? '#e6d3b3' : '#c99a62'; ctx.fill();
     }
@@ -341,13 +425,32 @@ function draw() {
     });
   });
 
+  // stairs that reach this floor (not yet editable here: edit "stairs" in the JSON)
+  ctx.save();
+  for (const st of (def.stairs ?? []).filter(st => st.from === curFloor || st.to === curFloor)) {
+    ctx.beginPath(); path(stairCorners(st));
+    ctx.fillStyle = 'rgba(181,136,88,.55)'; ctx.fill();
+    ctx.setLineDash([4, 3]); ctx.strokeStyle = '#5a3d26'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.setLineDash([]);
+    for (let k = 1; k < 8; k++) { // step lines
+      const [ax, ay] = toScreen(...fromStair(st, (k / 8) * st.length, -st.width / 2));
+      const [bx, by] = toScreen(...fromStair(st, (k / 8) * st.length, st.width / 2));
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.strokeStyle = 'rgba(90,61,38,.6)'; ctx.lineWidth = 1; ctx.stroke();
+    }
+    const [lx, ly] = toScreen(st.x, st.y);
+    ctx.fillStyle = '#222'; ctx.font = `${11 * (window.devicePixelRatio || 1)}px system-ui`; ctx.textAlign = 'center';
+    ctx.fillText(`${st.from} → ${st.to}`, lx, ly);
+  }
+  ctx.restore();
+
   // goal
+  if (onThisFloor(def.goal.floor)) {
   const g = def.goal, [gx, gy] = toScreen(g.x1, g.y1), [gx2, gy2] = toScreen(g.x2, g.y2);
   ctx.fillStyle = 'rgba(80,220,140,.3)'; ctx.fillRect(gx, gy, gx2 - gx, gy2 - gy);
   ctx.setLineDash([8, 6]); ctx.strokeStyle = '#1ea05a'; ctx.lineWidth = 2; ctx.strokeRect(gx, gy, gx2 - gx, gy2 - gy); ctx.setLineDash([]);
+  }
 
   // items
-  (def.items ?? []).forEach((it, i) => {
+  (F().items ?? []).forEach((it, i) => {
     const out = itemOutline(it);
     ctx.beginPath(); path(out);
     const penalty = ITEM_SPECS[it.type]?.penalty;
@@ -359,7 +462,8 @@ function draw() {
     }
   });
 
-  // sofa
+  // sofa start (only on its floor)
+  if (onThisFloor(def.sofa.floor)) {
   const s = def.sofa, [sx, sy] = toScreen(s.x, s.y);
   ctx.save(); ctx.translate(sx, sy); ctx.rotate(s.angle);
   const k = view.scale;
@@ -379,6 +483,7 @@ function draw() {
     ctx.beginPath(); ctx.moveTo((a[0] + nx * d) * k, (a[1] + ny * d) * k); ctx.lineTo((b[0] + nx * d) * k, (b[1] + ny * d) * k); ctx.stroke();
   }
   ctx.restore();
+  }
 
   if (hover) {
     ctx.fillStyle = '#ddd'; ctx.font = `${12 * dpr}px ui-monospace, monospace`;

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import type { Level, FloorKind, Pt } from './level';
-import type { Pose } from './physics';
+import { goalFloor, sofaFloor, storeyOf, type Floor, type Level, type FloorKind, type Pt } from './level';
+import type { Elevation, Pose } from './physics';
+import { STOREY_H, type StairDef } from './stairs';
 import { hasWings, bendRad } from './sofa';
 import { ITEM_SPECS, itemsOf, type ItemType } from './items';
 
@@ -69,6 +70,11 @@ export class View {
   private camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 200);
   private sofa = new THREE.Group();
   private levelGroup = new THREE.Group(); // everything specific to the current level
+  private floorGroups: THREE.Group[] = []; // one per floor; only the viewed floor is visible
+  /** Floor being shown. */
+  floor = 0;
+  /** Height of the plane used to turn taps into plan points: the sofa's height, so grabbing works on stairs. */
+  private pickHeight = 0.35;
   private sun!: THREE.DirectionalLight;
   private goalMat!: THREE.MeshBasicMaterial;
   private itemGroups: THREE.Group[] = [];
@@ -88,6 +94,7 @@ export class View {
     this.renderer.setPixelRatio(lite ? 1 : Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = !lite;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.localClippingEnabled = true; // cuts stairwells out of upper floors
     this.scene.background = new THREE.Color(0x2b2f36);
 
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7f70, 1.1));
@@ -114,9 +121,15 @@ export class View {
       });
     }
     this.placeSun();
-    this.buildLevel();
+    this.floorGroups = level.floorList.map(() => new THREE.Group());
+    this.levelGroup.add(...this.floorGroups);
+    for (const f of level.floorList) this.buildFloor(f);
+    (level.stairs ?? []).forEach(st => {
+      for (const f of [st.from, st.to]) this.floorGroups[f].add(this.buildStairs(st, f));
+    });
     this.goalMat = this.buildGoal();
     this.buildItems();
+    this.showFloor(sofaFloor(level));
     this.sofa = new THREE.Group();
     this.buildSofa();
     this.levelGroup.add(this.sofa);
@@ -154,8 +167,33 @@ export class View {
     return new THREE.Shape(poly.map(([x, y]) => new THREE.Vector2(x, -y)));
   }
 
-  private buildLevel() {
-    const holes = (this.level.holes ?? []).filter(h => h.length >= 3);
+  /** Show only one floor (the others are hidden). */
+  showFloor(index: number) {
+    this.floor = index;
+    this.floorGroups.forEach((g, i) => (g.visible = i === index));
+  }
+
+  /** Planes that cut the rectangles of staircases leading down from this floor out of its floor surface. */
+  private stairwellClip(f: Floor): THREE.Plane[] | null {
+    const storey = storeyOf(this.level);
+    const st = (this.level.stairs ?? []).find(s =>
+      (s.from === f.index || s.to === f.index) && Math.min(storey(s.from), storey(s.to)) < f.level);
+    if (!st) return null; // (only one stairwell per floor is cut out)
+    const c = Math.cos(st.angle), n = Math.sin(st.angle);
+    const d = new THREE.Vector3(c, 0, n), across = new THREE.Vector3(-n, 0, c);
+    const mid = new THREE.Vector3(st.x, 0, st.y);
+    // Outward normals: with clipIntersection, only points behind all four planes (inside the rectangle) are cut.
+    return [
+      [d, st.length / 2], [d.clone().negate(), st.length / 2], [across, st.width / 2], [across.clone().negate(), st.width / 2],
+    ].map(([nv, half]) => {
+      const normal = nv as THREE.Vector3;
+      return new THREE.Plane(normal, -normal.dot(mid) - (half as number));
+    });
+  }
+
+  private buildFloor(f: Floor) {
+    const group = this.floorGroups[f.index];
+    const clip = this.stairwellClip(f);
     const addFloor = (poly: Pt[], color: number, y: number, cut: Pt[][] = []) => {
       const shape = this.flatShape(poly);
       for (const h of cut) shape.holes.push(this.flatShape(h));
@@ -163,33 +201,79 @@ export class View {
       g.rotateX(-Math.PI / 2);
       const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
         color, roughness: 0.9, side: THREE.DoubleSide,
+        clippingPlanes: clip ?? undefined, clipIntersection: true,
       }));
       m.position.y = y;
       m.receiveShadow = true;
-      this.levelGroup.add(m);
+      group.add(m);
     };
-    addFloor(this.level.outline, FLOOR_COLOR.wood, 0, holes);
-    for (const z of this.level.zones ?? []) addFloor(z.poly, FLOOR_COLOR[z.kind], 0.004);
+    addFloor(f.outline, FLOOR_COLOR.wood, 0, f.holes);
+    for (const z of f.zones) addFloor(z.poly, FLOOR_COLOR[z.kind], 0.004);
 
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xf3efe8, roughness: 0.8 });
     const topMat = new THREE.MeshStandardMaterial({ color: 0xd9d2c5, roughness: 0.8 });
     // Holes are solid blocks: cap them at wall height.
-    for (const h of holes) {
+    for (const h of f.holes) {
       const g = new THREE.ShapeGeometry(this.flatShape(h));
       g.rotateX(-Math.PI / 2);
       const m = new THREE.Mesh(g, topMat);
       m.position.y = WALL_H;
       m.receiveShadow = true;
-      this.levelGroup.add(m);
+      group.add(m);
     }
-    for (const quad of this.level.walls) {
+    for (const quad of f.walls) {
       const g = new THREE.ExtrudeGeometry(this.flatShape(quad), { depth: WALL_H, bevelEnabled: false });
       g.rotateX(-Math.PI / 2);
       const m = new THREE.Mesh(g, [topMat, wallMat]); // group 0: caps, group 1: sides
       m.castShadow = true;
       m.receiveShadow = true;
-      this.levelGroup.add(m);
+      group.add(m);
     }
+  }
+
+  /**
+   * A staircase as seen from one of its floors: steps rising (or sinking into a stairwell) from that floor's
+   * height, railings along both sides, and stairwell walls below the floor where it goes down.
+   */
+  private buildStairs(st: StairDef, floor: number): THREE.Group {
+    const storey = storeyOf(this.level);
+    const base = storey(floor);
+    const h0 = (storey(st.from) - base) * STOREY_H, h1 = (storey(st.to) - base) * STOREY_H; // at s = 0 and s = length
+    const L = st.length, W = st.width, rise = h1 - h0;
+    const g = new THREE.Group();
+    g.position.set(st.x, 0, st.y);
+    g.rotation.y = -st.angle; // local x runs along the stairs (s), local z across (t)
+    const bottom = Math.min(h0, h1), n = Math.max(2, Math.round(Math.abs(rise) / 0.17));
+    for (let i = 0; i < n; i++) {
+      const top = h0 + rise * ((rise > 0 ? i + 1 : i) / n);
+      // Steps that climb past the walls toward the floor above fade out, so they don't hide the room.
+      const fade = Math.min(Math.max((top - WALL_H) / (STOREY_H - WALL_H), 0), 1);
+      const mat = new THREE.MeshStandardMaterial({
+        color: i % 2 ? 0xa77b4f : 0xb58858, roughness: 0.8, transparent: fade > 0, opacity: 1 - 0.85 * fade,
+      });
+      const step = box(L / n, Math.max(top - bottom, 0.02), W, -L / 2 + (i + 0.5) * (L / n), (top + bottom) / 2, 0, mat);
+      step.castShadow = fade === 0; step.receiveShadow = true;
+      g.add(step);
+    }
+    // Railings: a handrail following the slope on posts, on both sides.
+    const rail = std(0x5a3d26, 0.6), slope = Math.atan2(rise, L), len = Math.hypot(L, rise);
+    for (const side of [-1, 1]) {
+      const z = side * (W / 2 - 0.05);
+      const hand = box(len, 0.05, 0.05, 0, (h0 + h1) / 2 + 0.9, z, rail);
+      hand.rotation.z = slope;
+      g.add(hand);
+      for (let k = 0; k <= 4; k++) {
+        const x = -L / 2 + (k / 4) * L, y = h0 + rise * (k / 4);
+        g.add(box(0.04, 0.9, 0.04, x, y + 0.45, z, rail));
+      }
+    }
+    // Going down: line the stairwell below this floor.
+    if (bottom < 0) {
+      const well = std(0x8c8478, 0.9);
+      for (const side of [-1, 1]) g.add(box(L, -bottom, 0.04, 0, bottom / 2, side * (W / 2 + 0.02), well));
+      g.add(box(0.04, -bottom, W, (h0 < h1 ? -L / 2 - 0.02 : L / 2 + 0.02), bottom / 2, 0, well));
+    }
+    return g;
   }
 
   private buildGoal(): THREE.MeshBasicMaterial {
@@ -211,7 +295,7 @@ export class View {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(g.x2 - g.x1, g.y2 - g.y1), mat);
     m.rotation.x = -Math.PI / 2;
     m.position.set((g.x1 + g.x2) / 2, 0.015, (g.y1 + g.y2) / 2);
-    this.levelGroup.add(m);
+    this.floorGroups[goalFloor(this.level)].add(m);
     return mat;
   }
 
@@ -222,7 +306,7 @@ export class View {
       g.position.set(it.x, 0, it.y);
       g.rotation.y = -(it.angle ?? 0);
       g.traverse(o => { if ((o as THREE.Mesh).isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-      this.levelGroup.add(g);
+      this.floorGroups[it.floor].add(g);
       this.itemGroups.push(g);
     });
   }
@@ -289,9 +373,12 @@ export class View {
     }
   }
 
-  setPose(p: Pose) {
-    this.sofa.position.set(p.x, 0, p.y);
-    this.sofa.rotation.y = -p.angle;
+  /** Place the sofa. `e` is its height above the main floor and its tilt on stairs. */
+  setPose(p: Pose, e: Elevation = { y: 0, tilt: 0 }) {
+    const y = e.y - storeyOf(this.level)(this.floor) * STOREY_H; // relative to the floor being shown
+    this.sofa.position.set(p.x, y, p.y);
+    this.sofa.rotation.set(0, -p.angle, e.tilt, 'YZX'); // turn, then tip along the sofa's length
+    this.pickHeight = y + 0.35;
     this.focus.set(p.x, p.y);
   }
   private focus = new THREE.Vector2();
@@ -337,7 +424,7 @@ export class View {
   }
 
   /** Project a screen point onto the horizontal plane at the given height. */
-  screenToWorld(clientX: number, clientY: number, height = 0.35): { x: number; y: number } {
+  screenToWorld(clientX: number, clientY: number, height = this.pickHeight): { x: number; y: number } {
     const r = this.canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);

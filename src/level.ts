@@ -2,17 +2,29 @@
 // meters, x right, y down. Walls are generated outward from the outline.
 
 import { isItemType, type ItemDef } from './items';
+import { MIN_STAIR_LENGTH, fromStair, type StairDef } from './stairs';
 
 export type Pt = [number, number];
 export interface Rect { x1: number; y1: number; x2: number; y2: number }
 export type FloorKind = 'grass' | 'wood' | 'room';
+
+/** An extra floor (attic, basement...). Same fields as the main floor at the top level of a level. */
+export interface FloorDef {
+  name: string;
+  /** Storey: 0 is the main floor, 1 the floor above, -1 the floor below. */
+  level: number;
+  outline: Pt[];
+  holes?: Pt[][];
+  zones?: { kind: FloorKind; poly: Pt[] }[];
+  items?: ItemDef[];
+}
 
 export interface LevelDef {
   name: string;
   hint: string;
   /** Sofa start pose (angle in radians) and shape. `wing` and `bend` (degrees, 0..90)
    *  bend the ends forward into a U shape. */
-  sofa: { length: number; depth: number; wing?: number; bend?: number; x: number; y: number; angle: number };
+  sofa: { length: number; depth: number; wing?: number; bend?: number; x: number; y: number; angle: number; floor?: number };
   /** Walkable region, a simple polygon. Any winding order. */
   outline: Pt[];
   /** Solid obstacles inside the outline (closed rooms, stairwells...), each a simple polygon.
@@ -20,7 +32,14 @@ export interface LevelDef {
   holes?: Pt[][];
   /** Optional floor coloring (drawn over the default wood floor). */
   zones?: { kind: FloorKind; poly: Pt[] }[];
-  goal: Rect;
+  /** `floor` (default 0) is the floor the goal is on. */
+  goal: Rect & { floor?: number };
+  /** Name of the main floor (floor 0), shown when a level has several floors. */
+  floor_name?: string;
+  /** Extra floors, numbered 1, 2... in this order. The top-level outline, holes, zones and items are floor 0. */
+  floors?: FloorDef[];
+  /** Staircases between floors. Each floor's outline must include the stair's rectangle (at least its half). */
+  stairs?: StairDef[];
   /** Furniture: solid obstacles; some (the lamp) cost points when the sofa bumps them. */
   items?: ItemDef[];
   /** Seconds the author took. Full score up to this time, then the score decays with this time constant. */
@@ -29,11 +48,32 @@ export interface LevelDef {
   best_score?: number;
 }
 
-export interface Level extends LevelDef {
-  /** One convex quad per outline edge, forming the wall ring around the outline. */
+/** A floor ready to play: the main floor (index 0) or one of `floors`. */
+export interface Floor {
+  index: number;
+  name: string;
+  level: number;
+  outline: Pt[];
+  holes: Pt[][];
+  zones: { kind: FloorKind; poly: Pt[] }[];
+  /** One convex quad per outline/hole edge. */
   walls: Pt[][];
+}
+
+/** An item with the floor it stands on. Indices into `Level.allItems` identify items everywhere. */
+export type PlacedItem = ItemDef & { floor: number };
+
+export interface Level extends LevelDef {
+  /** Walls of the main floor (floor 0). */
+  walls: Pt[][];
+  floorList: Floor[];
+  allItems: PlacedItem[];
   bounds: Rect;
 }
+
+export const sofaFloor = (l: LevelDef) => l.sofa.floor ?? 0;
+export const goalFloor = (l: LevelDef) => l.goal.floor ?? 0;
+export const storeyOf = (l: Level) => (floor: number) => l.floorList[floor]?.level ?? 0;
 
 export const WALL_THICKNESS = 0.3;
 const MAX_MITER = 2.5; // cap on miter length, in wall thicknesses
@@ -98,6 +138,20 @@ export function validateOutline(outline: Pt[], holes: Pt[][] = []): string[] {
   return issues;
 }
 
+/** Problems with the staircases of a level (empty if fine). */
+export function validateStairs(def: LevelDef): string[] {
+  const issues: string[] = [];
+  const outlineOf = (f: number) => (f === 0 ? def.outline : def.floors?.[f - 1]?.outline);
+  (def.stairs ?? []).forEach((st, i) => {
+    const name = `Stairs ${i + 1}`;
+    if (st.length < MIN_STAIR_LENGTH) issues.push(`${name} should be at least ${MIN_STAIR_LENGTH} m long.`);
+    const start = outlineOf(st.from), end = outlineOf(st.to);
+    if (start && !pointInPoly(fromStair(st, 0.1, 0), start)) issues.push(`${name}: its start is not inside floor ${st.from}'s outline.`);
+    if (end && !pointInPoly(fromStair(st, st.length - 0.1, 0), end)) issues.push(`${name}: its end is not inside floor ${st.to}'s outline.`);
+  });
+  return issues;
+}
+
 export function pointInPoly(pt: Pt, poly: Pt[]): boolean {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -114,16 +168,51 @@ export function buildLevel(def: LevelDef): Level {
   for (const it of def.items ?? []) {
     if (!isItemType(it.type)) throw new Error(`Level "${def.name ?? '(unnamed)'}" has an item with unknown type "${String(it.type)}".`);
   }
-  const walls = [
-    ...wallQuads(def.outline),
-    // Hole walls grow into the hole, away from the walkable area.
-    ...(def.holes ?? []).filter(h => h.length >= 3).flatMap(h => wallQuads(h, WALL_THICKNESS, -1)),
+  const name = def.name ?? '(unnamed)';
+  const extra = def.floors ?? [];
+  extra.forEach((f, i) => {
+    if (!Array.isArray(f.outline) || f.outline.length < 3) throw new Error(`Level "${name}": floor ${i + 1} has no outline.`);
+    for (const it of f.items ?? []) {
+      if (!isItemType(it.type)) throw new Error(`Level "${name}" has an item with unknown type "${String(it.type)}".`);
+    }
+  });
+  const floorCount = extra.length + 1;
+  const okFloor = (f: number | undefined) => f === undefined || (Number.isInteger(f) && f >= 0 && f < floorCount);
+  if (!okFloor(def.sofa.floor)) throw new Error(`Level "${name}": the sofa is on floor ${def.sofa.floor}, which does not exist.`);
+  if (!okFloor(def.goal.floor)) throw new Error(`Level "${name}": the goal is on floor ${def.goal.floor}, which does not exist.`);
+  for (const st of def.stairs ?? []) {
+    if (!okFloor(st.from) || !okFloor(st.to) || st.from === st.to)
+      throw new Error(`Level "${name}": a staircase connects floors ${st.from} and ${st.to}; they must be two different existing floors.`);
+  }
+
+  const makeFloor = (index: number, f: Omit<FloorDef, 'name' | 'level'> & { name?: string; level?: number }): Floor => {
+    const holes = (f.holes ?? []).filter(h => h.length >= 3);
+    return {
+      index,
+      name: f.name ?? (index === 0 ? 'Main floor' : `Floor ${index}`),
+      level: f.level ?? 0,
+      outline: f.outline,
+      holes,
+      zones: f.zones ?? [],
+      // Hole walls grow into the hole, away from the walkable area.
+      walls: [...wallQuads(f.outline), ...holes.flatMap(h => wallQuads(h, WALL_THICKNESS, -1))],
+    };
+  };
+  const floorList = [
+    makeFloor(0, { name: def.floor_name ?? 'Main floor', level: 0, outline: def.outline, holes: def.holes, zones: def.zones }),
+    ...extra.map((f, i) => makeFloor(i + 1, f)),
   ];
-  const pts = [...def.outline, ...wallQuads(def.outline).flatMap(q => q)];
+  const allItems: PlacedItem[] = [
+    ...(def.items ?? []).map(it => ({ ...it, floor: 0 })),
+    ...extra.flatMap((f, i) => (f.items ?? []).map(it => ({ ...it, floor: i + 1 }))),
+  ];
+  const pts = floorList.flatMap(f => [...f.outline, ...wallQuads(f.outline).flatMap(q => q)]);
   const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
   return {
     ...def,
-    walls,
+    walls: floorList[0].walls,
+    floorList,
+    allItems,
     bounds: { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) },
   };
 }

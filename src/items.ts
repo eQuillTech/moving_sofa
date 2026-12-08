@@ -51,7 +51,10 @@ export function onItem(it: ItemDef, p: Pt, margin = 0): boolean {
 }
 
 /** Human-readable problems with the items of a level (empty if fine). */
-export function validateItems(def: Pick<LevelDef, 'items' | 'outline' | 'holes' | 'goal' | 'sofa'>, bad?: Set<number>): string[] {
+/** `goal` and `sofa` are left out when they are on another floor than the items. */
+export function validateItems(
+  def: Pick<LevelDef, 'items' | 'outline' | 'holes'> & Partial<Pick<LevelDef, 'goal' | 'sofa'>>, bad?: Set<number>,
+): string[] {
   const issues: string[] = [];
   (def.items ?? []).forEach((it, i) => {
     const before = issues.length;
@@ -61,14 +64,15 @@ export function validateItems(def: Pick<LevelDef, 'items' | 'outline' | 'holes' 
     if (!pointInPoly(p, def.outline) || (def.holes ?? []).some(h => h.length >= 3 && pointInPoly(p, h)))
       issues.push(`${name} is not on the floor.`);
     const g = def.goal;
-    if (it.x + r > g.x1 && it.x - r < g.x2 && it.y + r > g.y1 && it.y - r < g.y2)
+    if (g && it.x + r > g.x1 && it.x - r < g.x2 && it.y + r > g.y1 && it.y - r < g.y2)
       issues.push(`${name} is in the goal.`);
-    const s = def.sofa, a = -s.angle, c = Math.cos(a), n = Math.sin(a);
-    const dx = it.x - s.x, dy = it.y - s.y;
-    if (nearSofa(s, [dx * c - dy * n, dx * n + dy * c], r)) issues.push(`${name} overlaps the sofa start.`);
+    const s = def.sofa, a = -(s?.angle ?? 0), c = Math.cos(a), n = Math.sin(a);
+    const dx = it.x - (s?.x ?? 0), dy = it.y - (s?.y ?? 0);
+    if (s && nearSofa(s, [dx * c - dy * n, dx * n + dy * c], r)) issues.push(`${name} overlaps the sofa start.`);
     if (issues.length > before) bad?.add(i);
   });
   return issues;
 }
 
-export const itemsOf = (l: Pick<Level, 'items'>): ItemDef[] => l.items ?? [];
+/** Every item of a level, on all floors, each with its floor. */
+export const itemsOf = (l: Pick<Level, 'allItems'>) => l.allItems;
