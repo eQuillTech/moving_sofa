@@ -155,6 +155,12 @@
           "x": 4.9,
           "y": 4,
           "angle": 3.9269908169872414
+        },
+        {
+          "type": "kingBed",
+          "x": 7.7,
+          "y": 0.4,
+          "angle": 0
         }
       ]
     }
@@ -166,7 +172,9 @@
   "goal": {"x1":9.7,"y1":-1.3,"x2":12.2,"y2":3.8,"floor":2},
   "items": [
     {"type":"shelf","x":7,"y":1.4,"angle":0},
-    {"type":"lamp","x":8,"y":2.5,"angle":0}
+    {"type":"lamp","x":8,"y":2.5,"angle":0},
+    {"type":"vase","x":-0.3,"y":3.6,"angle":0},
+    {"type":"vase","x":-0.4,"y":0.8,"angle":0}
   ],
   "par_time_s": 40,
   "best_score": 1500
